@@ -4,7 +4,8 @@ import { ArrowLeft, Save, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { fhirApi } from '@/lib/api';
+import { DatePicker } from '@/components/DatePicker';
+import { fhirApi, activityApi } from '@/lib/api';
 import { buildPatientResource } from '@/lib/fhirUtils';
 
 const GENDERS = [
@@ -41,7 +42,9 @@ export default function CreatePatientPage() {
     setServerError(null);
     try {
       const resource = buildPatientResource({ fullName, gender, birthDate, phone });
-      await fhirApi.createPatient(resource);
+      const created = await fhirApi.createPatient(resource);
+      // Log activity (non-blocking)
+      activityApi.log('create', fullName.trim(), created?.id || '');
       navigate('/');
     } catch (err) {
       setServerError(err.message || 'Failed to create patient');
@@ -125,19 +128,16 @@ export default function CreatePatientPage() {
 
           {/* Date of birth */}
           <div className="space-y-2">
-            <Label htmlFor="birthDate" className="text-sm font-semibold text-slate-700">
+            <Label className="text-sm font-semibold text-slate-700">
               Date of birth <span className="text-red-500">*</span>
             </Label>
-            <Input
-              id="birthDate"
-              type="date"
+            <DatePicker
               value={birthDate}
-              onChange={(e) => { setBirthDate(e.target.value); setErrors(p => ({ ...p, birthDate: undefined })); }}
-              className={`max-w-xs ${errors.birthDate ? 'border-red-400 focus-visible:ring-red-400' : ''}`}
-              data-testid="patient-birthdate-input"
+              onChange={(v) => { setBirthDate(v); setErrors(p => ({ ...p, birthDate: undefined })); }}
+              placeholder="YYYY-MM-DD"
+              testId="patient-birthdate-input"
             />
             {errors.birthDate && <p className="text-xs text-red-500" data-testid="birthdate-error">{errors.birthDate}</p>}
-            <p className="text-xs text-slate-400">Format: YYYY-MM-DD</p>
           </div>
 
           {/* Phone (optional) */}

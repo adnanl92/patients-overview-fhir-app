@@ -1,16 +1,20 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RefreshCw, Plus, Search, MoreVertical, ChevronLeft, ChevronRight } from 'lucide-react';
+import { RefreshCw, Plus, Search, MoreVertical, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { fhirApi } from '@/lib/api';
+import { fhirApi, activityApi } from '@/lib/api';
 import { getPatientName, getPatientInitials, getAvatarColor, formatGender } from '@/lib/fhirUtils';
 
 const GENDER_SYMBOL = { male: '♂', female: '♀', other: '⚥', unknown: '?' };
@@ -36,6 +40,8 @@ export default function PatientsPage() {
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState(null);
   const [search, setSearch]       = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null); // patient to delete
+  const [deleting, setDeleting]         = useState(false);
 
   const fetchPatients = useCallback(async () => {
     setLoading(true);
@@ -54,6 +60,22 @@ export default function PatientsPage() {
   }, [page, pageSize, search]);
 
   useEffect(() => { fetchPatients(); }, [fetchPatients]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await fhirApi.deletePatient(deleteTarget.id);
+      activityApi.log('delete', getPatientName(deleteTarget), deleteTarget.id);
+      setDeleteTarget(null);
+      fetchPatients();
+    } catch (err) {
+      setError(err.message || 'Delete failed');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -226,6 +248,14 @@ export default function PatientsPage() {
                           <DropdownMenuItem onClick={() => navigate(`/patient/${patient.id}/edit`)}>
                             Edit patient
                           </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-red-600 focus:text-red-700 focus:bg-red-50"
+                            onClick={() => setDeleteTarget(patient)}
+                          >
+                            <Trash2 className="w-4 h-4 mr-2" />
+                            Delete patient
+                          </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </td>
@@ -279,6 +309,33 @@ export default function PatientsPage() {
           </div>
         </div>
       </div>
+
+      {/* Delete confirmation dialog */}
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete patient?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You are about to permanently delete{' '}
+              <span className="font-semibold text-slate-900">
+                {deleteTarget ? getPatientName(deleteTarget) : ''}
+              </span>{' '}
+              from the FHIR server. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="delete-cancel-btn">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDelete}
+              disabled={deleting}
+              className="bg-red-600 hover:bg-red-700 text-white"
+              data-testid="delete-confirm-btn"
+            >
+              {deleting ? 'Deleting...' : 'Delete'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

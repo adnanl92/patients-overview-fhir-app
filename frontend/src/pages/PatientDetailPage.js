@@ -1,13 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone } from 'lucide-react';
+import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { fhirApi } from '@/lib/api';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { fhirApi, activityApi } from '@/lib/api';
 import {
   getPatientName, getPatientInitials, getAvatarColor, formatGender, getPatientPhone,
   parseObservations, VITAL_CONFIGS, VITAL_ORDER,
@@ -189,6 +192,20 @@ export default function PatientDetailPage() {
   const [patientError, setPatientError]     = useState(null);
 
   const [vitalsView, setVitalsView] = useState('charts'); // 'charts' | 'table'
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await fhirApi.deletePatient(id);
+      activityApi.log('delete', getPatientName(patient), id);
+      navigate('/');
+    } catch (err) {
+      setDeleting(false);
+      setShowDeleteDialog(false);
+    }
+  };
 
   useEffect(() => {
     // Fetch patient demographics
@@ -267,6 +284,15 @@ export default function PatientDetailPage() {
           >
             <Edit className="w-4 h-4" />
             Edit
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setShowDeleteDialog(true)}
+            className="gap-2 border-red-200 text-red-600 hover:bg-red-50"
+            data-testid="delete-patient-btn"
+          >
+            <Trash2 className="w-4 h-4" />
+            Delete
           </Button>
           <Button
             variant="outline"
@@ -487,6 +513,31 @@ export default function PatientDetailPage() {
           )}
         </div>
       </section>
+
+      {/* Delete confirmation */}
+      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete patient?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You are about to permanently delete{' '}
+              <span className="font-semibold text-slate-900">{name}</span>{' '}
+              from the FHIR server. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="delete-dialog-cancel">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDelete}
+              disabled={deleting}
+              className="bg-red-600 hover:bg-red-700 text-white"
+              data-testid="delete-dialog-confirm"
+            >
+              {deleting ? 'Deleting...' : 'Delete patient'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

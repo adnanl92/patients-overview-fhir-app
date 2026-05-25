@@ -2,9 +2,12 @@ from fastapi import FastAPI, APIRouter, Request, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel
 import os
 import logging
 import httpx
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).parent
@@ -31,6 +34,22 @@ def get_fhir_headers():
     }
 
 
+async def save_activity(action: str, patient_name: str, resource_id: str):
+    try:
+        await db.activity_log.insert_one({
+            "id": str(uuid.uuid4()),
+            "action": action,
+            "resourceType": "Patient",
+            "resourceId": resource_id,
+            "patientName": patient_name,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+    except Exception as e:
+        logger.warning(f"Activity log write failed: {e}")
+
+
+# ── FHIR Proxy ────────────────────────────────────────────────────────────────
+
 @api_router.get("/health")
 async def health():
     return {"status": "ok"}
@@ -40,7 +59,7 @@ async def health():
 async def fhir_proxy_get(path: str, request: Request):
     url = f"{FHIR_BASE_URL}/{path}"
     params = dict(request.query_params)
-    logger.info(f"FHIR GET {url} params={params}")
+    logger.info(f"FHIR GET {url} params={list(params.keys())}")
     async with httpx.AsyncClient(timeout=30.0) as c:
         resp = await c.get(url, params=params, headers=get_fhir_headers())
     return Response(
@@ -79,6 +98,45 @@ async def fhir_proxy_put(path: str, request: Request):
         media_type=resp.headers.get("content-type", "application/fhir+json"),
     )
 
+
+@api_router.delete("/fhir/{path:path}")
+async def fhir_proxy_delete(path: str, request: Request):
+    url = f"{FHIR_BASE_URL}/{path}"
+    logger.info(f"FHIR DELETE {url}")
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        resp = await c.delete(url, headers=get_fhir_headers())
+    if resp.status_code == 204:
+        return Response(status_code=204)
+    return Response(
+        content=resp.content,
+        status_code=resp.status_code,
+        media_type=resp.headers.get("content-type", "application/fhir+json"),
+    )
+
+
+# ── Activity Log ──────────────────────────────────────────────────────────────
+
+class ActivityLogRequest(BaseModel):
+    action: str
+    patientName: str
+    resourceId: str
+
+
+@api_router.post("/activity/log")
+async def log_activity(body: ActivityLogRequest):
+    await save_activity(body.action, body.patientName, body.resourceId)
+    return {"status": "logged"}
+
+
+@api_router.get("/activity")
+async def get_activity():
+    logs = await db.activity_log.find(
+        {}, {"_id": 0}
+    ).sort("timestamp", -1).to_list(200)
+    return logs
+
+
+# ── App setup ─────────────────────────────────────────────────────────────────
 
 app.include_router(api_router)
 

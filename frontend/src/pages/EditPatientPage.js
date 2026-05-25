@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { fhirApi } from '@/lib/api';
-import { getPatientName, getPatientPhone, buildPatientResource, formatDate } from '@/lib/fhirUtils';
+import { DatePicker } from '@/components/DatePicker';
+import { fhirApi, activityApi } from '@/lib/api';
+import { getPatientName, getPatientPhone, buildPatientResource } from '@/lib/fhirUtils';
 
 const GENDERS = [
   { value: 'male',    label: 'Male',    symbol: '♂' },
@@ -67,6 +68,7 @@ export default function EditPatientPage() {
     try {
       const resource = buildPatientResource({ fullName, gender, birthDate, phone, existingPatient: patient });
       await fhirApi.updatePatient(id, resource);
+      activityApi.log('update', fullName.trim(), id);
       navigate(`/patient/${id}`);
     } catch (err) {
       setServerError(err.message || 'Failed to update patient');
@@ -199,19 +201,16 @@ export default function EditPatientPage() {
 
           {/* Date of birth */}
           <div className="space-y-2">
-            <Label htmlFor="birthDate" className="text-sm font-semibold text-slate-700">
+            <Label className="text-sm font-semibold text-slate-700">
               Date of birth <span className="text-red-500">*</span>
             </Label>
-            <Input
-              id="birthDate"
-              type="date"
+            <DatePicker
               value={birthDate}
-              onChange={(e) => { setBirthDate(e.target.value); setErrors(p => ({ ...p, birthDate: undefined })); }}
-              className={`max-w-xs ${errors.birthDate ? 'border-red-400' : ''}`}
-              data-testid="edit-birthdate-input"
+              onChange={(v) => { setBirthDate(v); setErrors(p => ({ ...p, birthDate: undefined })); }}
+              placeholder="YYYY-MM-DD"
+              testId="edit-birthdate-input"
             />
             {errors.birthDate && <p className="text-xs text-red-500">{errors.birthDate}</p>}
-            <p className="text-xs text-slate-400">Format: YYYY-MM-DD</p>
           </div>
 
           {/* Phone */}

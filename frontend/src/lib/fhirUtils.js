@@ -83,32 +83,52 @@ export const parseObservations = (bundle) => {
   if (!bundle?.entry) return {};
   const grouped = {};
 
+  // All codes we track (mapped to canonical code key)
+  const VITAL_CODES = new Set(Object.keys(VITAL_CONFIGS));
+  // Blood pressure can appear as 55284-4 (FHIR) or 85354-9 (US Core)
+  const BP_CODES = new Set(['55284-4', '85354-9']);
+
   bundle.entry.forEach(({ resource }) => {
     if (!resource || resource.resourceType !== 'Observation') return;
-    const code = resource.code?.coding?.[0]?.code;
-    if (!code) return;
-    if (!grouped[code]) grouped[code] = [];
+
+    const codings = resource.code?.coding || [];
+    let matchedCode = null;
+
+    // Check ALL coding entries (not just coding[0]) to find a match
+    for (const coding of codings) {
+      if (BP_CODES.has(coding.code)) {
+        matchedCode = '55284-4'; // normalize both BP codes to same key
+        break;
+      }
+      if (VITAL_CODES.has(coding.code)) {
+        matchedCode = coding.code;
+        break;
+      }
+    }
+
+    if (!matchedCode) return;
+    if (!grouped[matchedCode]) grouped[matchedCode] = [];
 
     const date = resource.effectiveDateTime || resource.effectivePeriod?.start || '';
 
-    if (code === '55284-4') {
+    if (matchedCode === '55284-4') {
       const systolicComp = resource.component?.find(c =>
         c.code?.coding?.some(cd => cd.code === '8480-6')
       );
       const diastolicComp = resource.component?.find(c =>
         c.code?.coding?.some(cd => cd.code === '8462-4')
       );
-      grouped[code].push({
+      grouped[matchedCode].push({
         date,
         systolic: systolicComp?.valueQuantity?.value,
         diastolic: diastolicComp?.valueQuantity?.value,
         unit: 'mmHg',
       });
     } else {
-      grouped[code].push({
+      grouped[matchedCode].push({
         date,
         value: resource.valueQuantity?.value,
-        unit: resource.valueQuantity?.unit || resource.valueQuantity?.code || VITAL_CONFIGS[code]?.unit || '',
+        unit: resource.valueQuantity?.unit || resource.valueQuantity?.code || VITAL_CONFIGS[matchedCode]?.unit || '',
       });
     }
   });
