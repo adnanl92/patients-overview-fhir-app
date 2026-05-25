@@ -35,6 +35,10 @@ Build a Patient Management App that connects to a FHIR R4 server.
 - Removed "Supports partial match" badge from search page
 - Fixed GET proxy to pass raw query string (avoids `%2C` double-encoding for comma-separated codes)
 
+### Session 4 — Verification (Feb 2026)
+- E2E testing agent verified all Session 3 features: backend 7/7 + frontend 11/11 PASS
+- Pytest suite added: `/app/backend/tests/test_new_features.py`
+
 ## Prioritized Backlog
 ### P1 (Next)
 - [ ] Export PDF with richer formatting (jsPDF / html2canvas)
