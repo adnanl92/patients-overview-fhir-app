@@ -1,72 +1,85 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, Request, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import httpx
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+FHIR_BASE_URL = os.environ['FHIR_BASE_URL'].rstrip('/')
+FHIR_TOKEN = os.environ['FHIR_TOKEN']
 
-# Create a router with the /api prefix
+app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+def get_fhir_headers():
+    return {
+        "Authorization": f"Bearer {FHIR_TOKEN}",
+        "Accept": "application/fhir+json",
+    }
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
+@api_router.get("/health")
+async def health():
+    return {"status": "ok"}
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
 
-# Include the router in the main app
+@api_router.get("/fhir/{path:path}")
+async def fhir_proxy_get(path: str, request: Request):
+    url = f"{FHIR_BASE_URL}/{path}"
+    params = dict(request.query_params)
+    logger.info(f"FHIR GET {url} params={params}")
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        resp = await c.get(url, params=params, headers=get_fhir_headers())
+    return Response(
+        content=resp.content,
+        status_code=resp.status_code,
+        media_type=resp.headers.get("content-type", "application/fhir+json"),
+    )
+
+
+@api_router.post("/fhir/{path:path}")
+async def fhir_proxy_post(path: str, request: Request):
+    body = await request.body()
+    url = f"{FHIR_BASE_URL}/{path}"
+    headers = {**get_fhir_headers(), "Content-Type": "application/fhir+json"}
+    logger.info(f"FHIR POST {url}")
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        resp = await c.post(url, content=body, headers=headers)
+    return Response(
+        content=resp.content,
+        status_code=resp.status_code,
+        media_type=resp.headers.get("content-type", "application/fhir+json"),
+    )
+
+
+@api_router.put("/fhir/{path:path}")
+async def fhir_proxy_put(path: str, request: Request):
+    body = await request.body()
+    url = f"{FHIR_BASE_URL}/{path}"
+    headers = {**get_fhir_headers(), "Content-Type": "application/fhir+json"}
+    logger.info(f"FHIR PUT {url}")
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        resp = await c.put(url, content=body, headers=headers)
+    return Response(
+        content=resp.content,
+        status_code=resp.status_code,
+        media_type=resp.headers.get("content-type", "application/fhir+json"),
+    )
+
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -77,12 +90,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
