@@ -52,14 +52,23 @@ Build a Patient Management App that connects to a FHIR R4 server.
 - Context includes: demographics, active + other conditions, medications, latest vitals + computed trends (increasing/decreasing/stable), and first 1-2 clinical note excerpts (1200 char each)
 - Backend tests: `/app/backend/tests/test_ai_summary.py` (4/4 PASS)
 
+### Session 7 — UX Polish + Drug Allergy + PDF (Feb 2026)
+- **Vitals out-of-range alerts** — `VITAL_RANGES` + `checkVitalRange()`; VitalSummaryCard shows LOW/HIGH chips and red/amber styling for BP/HR/Temp/O2/RR/BMI
+- **jsPDF Download PDF export** — replaces `window.print()` with structured multi-section PDF (Demographics → Vitals w/ flags → Conditions → Meds → Drug allergies)
+- **AI Summary moved to a tab** — clicking "Generate AI Summary" tab auto-generates on first visit via `autoGenerate` prop
+- **Drug Allergy tab** — pulls `AllergyIntolerance?patient=…` and filters by `category=medication`; table with criticality/reactions/status/recorded
+- **Tab tooltips** — shadcn Tooltip on every clinical tab ("Click to see patient's X")
+- **Patients list sorted newest-first** — `_sort=-_lastUpdated` injected into `listPatients` defaults
+- **Sidebar cleanup** — removed Activity nav item; brand renamed "FHIR App Challenge" → "Patients Overview"
+- Backend tests: `/app/backend/tests/test_iter7_features.py` (5/5 PASS). Total backend 19/19, frontend 24/24.
+
 ## Prioritized Backlog
 ### P1 (Next)
-- [ ] Export PDF with richer formatting (jsPDF / html2canvas)
-- [ ] Vitals out-of-range alerts (BP/HR/O2/Temp thresholds)
+- [ ] Refactor `PatientDetailPage.js` (now 1112 lines) — extract VitalSummaryCard, VitalChart, VitalsTable, buildCSV, jsPDF builder into separate files under `/components/patient-detail/`
 
 ### P2 (Future)
-- [ ] Refactor PatientDetailPage.js (now ~830 lines)
 - [ ] Advanced patient filtering (gender, DOB range)
 - [ ] Bulk patient export
-- [ ] Auto-load cached AI summary on patient page mount
+- [ ] Auto-load cached AI summary on patient page mount (without clicking tab)
 - [ ] AbortController for in-flight AI requests on unmount
+- [ ] "Explain this vital" — per-vital AI explainer button next to abnormal readings
