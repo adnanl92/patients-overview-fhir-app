@@ -79,6 +79,51 @@ export const VITAL_CONFIGS = {
 
 export const VITAL_ORDER = ['55284-4', '8867-4', '8310-5', '9279-1', '59408-5', '8302-2', '29463-7', '39156-5'];
 
+// Normal ranges per vital. BP uses {systolic:[min,max], diastolic:[min,max]}.
+// Temperature ranges are in °C (frontend converts to/from °F via applyTempUnit).
+export const VITAL_RANGES = {
+  '8867-4':  { min: 60,   max: 100,  unit: 'bpm',    label: 'Normal 60-100 bpm' },
+  '8310-5':  { min: 36.1, max: 37.5, unit: '°C',     label: 'Normal 36.1-37.5 °C' },
+  '9279-1':  { min: 12,   max: 20,   unit: '/min',   label: 'Normal 12-20 breaths/min' },
+  '59408-5': { min: 95,   max: 100,  unit: '%',      label: 'Normal ≥95%' },
+  '39156-5': { min: 18.5, max: 24.9, unit: 'kg/m²',  label: 'Healthy 18.5-24.9' },
+  '55284-4': {
+    systolic:  { min: 90, max: 130 },
+    diastolic: { min: 60, max: 85 },
+    label: 'Normal 90-130 / 60-85 mmHg',
+  },
+};
+
+// Returns { status: 'normal'|'low'|'high'|'unknown', message?: string }
+// For BP: returns the most severe component status.
+export const checkVitalRange = (code, value, options = {}) => {
+  const range = VITAL_RANGES[code];
+  if (!range || value == null) return { status: 'unknown' };
+
+  if (code === '55284-4') {
+    const { systolic, diastolic } = value;
+    const sysStatus = systolic == null ? 'unknown'
+      : systolic < range.systolic.min ? 'low'
+      : systolic > range.systolic.max ? 'high' : 'normal';
+    const diaStatus = diastolic == null ? 'unknown'
+      : diastolic < range.diastolic.min ? 'low'
+      : diastolic > range.diastolic.max ? 'high' : 'normal';
+    if (sysStatus === 'high' || diaStatus === 'high') return { status: 'high', message: 'Elevated blood pressure' };
+    if (sysStatus === 'low'  || diaStatus === 'low')  return { status: 'low',  message: 'Low blood pressure' };
+    if (sysStatus === 'normal' && diaStatus === 'normal') return { status: 'normal' };
+    return { status: 'unknown' };
+  }
+
+  // Temperature uses a unit param to compare against the °C range
+  let v = value;
+  if (code === '8310-5' && options.unit === '°F') {
+    v = (value - 32) * 5 / 9;
+  }
+  if (v < range.min) return { status: 'low',  message: `Below normal (${range.label})` };
+  if (v > range.max) return { status: 'high', message: `Above normal (${range.label})` };
+  return { status: 'normal' };
+};
+
 export const parseObservations = (bundle) => {
   if (!bundle?.entry) return {};
   const grouped = {};
@@ -167,6 +212,38 @@ export const getMedicationName = (med) =>
   'Unknown medication';
 
 export const getMedicationStatus = (med) => med?.status || 'unknown';
+
+// ── AllergyIntolerance ────────────────────────────────────────────────────────
+export const getAllergyName = (a) =>
+  a?.code?.text ||
+  a?.code?.coding?.[0]?.display ||
+  'Unknown allergy';
+
+export const getAllergyCode = (a) => a?.code?.coding?.[0]?.code || '—';
+
+export const getAllergyCategories = (a) => a?.category || [];
+
+export const isDrugAllergy = (a) => (a?.category || []).includes('medication');
+
+export const getAllergyCriticality = (a) => a?.criticality || 'unknown';
+
+export const getAllergyClinicalStatus = (a) =>
+  a?.clinicalStatus?.coding?.[0]?.code || 'unknown';
+
+export const getAllergyReactions = (a) => {
+  const reactions = a?.reaction || [];
+  const out = [];
+  reactions.forEach(r => {
+    (r.manifestation || []).forEach(m => {
+      const name = m.text || m.coding?.[0]?.display;
+      if (name) out.push(name);
+    });
+  });
+  return out;
+};
+
+export const getAllergyRecordedDate = (a) =>
+  a?.recordedDate || a?.onsetDateTime || a?.meta?.lastUpdated || '';
 
 // ── DocumentReference (clinical notes) ───────────────────────────────────────
 export const getDocumentTitle = (doc) =>

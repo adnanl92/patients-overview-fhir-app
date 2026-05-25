@@ -1,11 +1,10 @@
 import { Outlet, NavLink } from 'react-router-dom';
-import { Users, Search, UserPlus, Activity, Settings, HeartPulse, HelpCircle } from 'lucide-react';
+import { Users, Search, UserPlus, Settings, HeartPulse, HelpCircle } from 'lucide-react';
 
 const navItems = [
   { path: '/',       icon: Users,     label: 'Patients',       end: true },
   { path: '/search', icon: Search,    label: 'Search' },
   { path: '/create', icon: UserPlus,  label: 'Create Patient' },
-  { path: '/activity', icon: Activity, label: 'Activity' },
   { path: '/settings', icon: Settings, label: 'Settings' },
 ];
 
@@ -23,7 +22,7 @@ export default function Layout() {
               <HeartPulse className="w-5 h-5 text-white" />
             </div>
             <span className="text-lg font-bold text-slate-900" style={{ fontFamily: 'Manrope, sans-serif' }}>
-              FHIR App Challenge
+              Patients Overview
             </span>
           </div>
         </div>

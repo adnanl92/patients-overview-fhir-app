@@ -31,7 +31,7 @@ const request = async (method, path, body, params) => {
 };
 
 export const fhirApi = {
-  listPatients: (params) => request('GET', 'Patient', null, params),
+  listPatients: (params) => request('GET', 'Patient', null, { _sort: '-_lastUpdated', ...params }),
   getPatient: (id) => request('GET', `Patient/${id}`),
   createPatient: (data) => request('POST', 'Patient', data),
   updatePatient: (id, data) => request('PUT', `Patient/${id}`, data),
@@ -54,6 +54,8 @@ export const fhirApi = {
     request('GET', 'DocumentReference', null, { patient: patientId, _count: 100 }),
   getBinary: (id) =>
     request('GET', `Binary/${id}`),
+  getAllergies: (patientId) =>
+    request('GET', 'AllergyIntolerance', null, { patient: patientId, _count: 100 }),
 };
 
 export const activityApi = {

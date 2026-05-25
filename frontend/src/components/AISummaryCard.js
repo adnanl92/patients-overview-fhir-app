@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Sparkles, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -68,7 +68,7 @@ const buildContext = (patient, observations, conditions, medications, documents)
   };
 };
 
-export default function AISummaryCard({ patient, observations, conditions, medications, documents }) {
+export default function AISummaryCard({ patient, observations, conditions, medications, documents, autoGenerate = false }) {
   const [summary, setSummary]     = useState(null);
   const [generatedAt, setGenAt]   = useState(null);
   const [cached, setCached]       = useState(false);
@@ -91,6 +91,14 @@ export default function AISummaryCard({ patient, observations, conditions, medic
       setLoading(false);
     }
   };
+
+  // Auto-generate on mount when requested (e.g., tab activated)
+  useEffect(() => {
+    if (autoGenerate && !summary && !loading && !error && patient) {
+      generate(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoGenerate, patient?.id]);
 
   return (
     <div

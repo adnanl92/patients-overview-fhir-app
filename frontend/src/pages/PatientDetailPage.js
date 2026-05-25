@@ -1,14 +1,18 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2, Download, Printer, Thermometer, FileText, Pill, Activity, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2, Download, Printer, Thermometer, FileText, Pill, Activity, ExternalLink, AlertTriangle, ArrowUp, ArrowDown, Sparkles, ShieldAlert } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
+import { jsPDF } from 'jspdf';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
+import {
+  Tooltip as UITooltip, TooltipContent, TooltipProvider, TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -21,10 +25,12 @@ import AISummaryCard from '@/components/AISummaryCard';
 import { fhirApi, activityApi } from '@/lib/api';
 import {
   getPatientName, getPatientInitials, getAvatarColor, formatGender, getPatientPhone,
-  parseObservations, VITAL_CONFIGS, VITAL_ORDER,
+  parseObservations, VITAL_CONFIGS, VITAL_ORDER, VITAL_RANGES, checkVitalRange,
   getConditionName, getConditionCode, getConditionStatus,
   getMedicationName, getMedicationStatus, formatDate,
   getDocumentTitle, getDocumentDate, getDocumentStatus, getDocumentAttachments, decodeBase64Utf8,
+  getAllergyName, getAllergyCode, getAllergyCriticality, getAllergyClinicalStatus,
+  getAllergyReactions, getAllergyRecordedDate, isDrugAllergy,
 } from '@/lib/fhirUtils';
 
 const GENDER_SYMBOL = { male: '♂', female: '♀', other: '⚥', unknown: '?' };
@@ -42,21 +48,55 @@ function applyTempUnit(value, unit, code, tempUnit) {
 }
 
 // ─── Vital summary card ──────────────────────────────────────────────────────
+const RANGE_STYLES = {
+  high:    { card: 'border-red-300 bg-red-50/30',     pill: 'bg-red-100 text-red-700 border-red-200',     icon: <ArrowUp className="w-3 h-3" />,   text: 'text-red-700'   },
+  low:     { card: 'border-amber-300 bg-amber-50/30', pill: 'bg-amber-100 text-amber-700 border-amber-200', icon: <ArrowDown className="w-3 h-3" />, text: 'text-amber-700' },
+  normal:  { card: 'border-slate-200',                pill: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: <CheckCircle className="w-3 h-3" />, text: 'text-slate-900' },
+  unknown: { card: 'border-slate-200',                pill: '',                                            icon: null,                              text: 'text-slate-900' },
+};
+
 function VitalSummaryCard({ code, data, tempUnit }) {
   const config = VITAL_CONFIGS[code];
   const latest = data?.length ? data[data.length - 1] : null;
 
+  let rangeStatus = { status: 'unknown' };
+  if (latest) {
+    if (code === '55284-4') {
+      rangeStatus = checkVitalRange(code, { systolic: latest.systolic, diastolic: latest.diastolic });
+    } else if (VITAL_RANGES[code]) {
+      const { val, unit } = applyTempUnit(latest.value, latest.unit, code, tempUnit);
+      rangeStatus = checkVitalRange(code, val, { unit });
+    }
+  }
+  const style = RANGE_STYLES[rangeStatus.status] || RANGE_STYLES.unknown;
+
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm" data-testid={`vital-card-${code}`}>
-      <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">{config.name}</p>
+    <div
+      className={`rounded-xl border p-4 shadow-sm ${style.card}`}
+      data-testid={`vital-card-${code}`}
+      data-range-status={rangeStatus.status}
+    >
+      <div className="flex items-start justify-between mb-3 gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{config.name}</p>
+        {(rangeStatus.status === 'high' || rangeStatus.status === 'low') && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${style.pill}`}
+            data-testid={`vital-alert-${code}`}
+            title={rangeStatus.message}
+          >
+            {style.icon}
+            {rangeStatus.status === 'high' ? 'HIGH' : 'LOW'}
+          </span>
+        )}
+      </div>
       {!latest ? (
         <p className="text-sm text-slate-400">No data</p>
       ) : code === '55284-4' ? (
         <>
           <div className="flex items-baseline gap-1">
-            <span className="text-3xl font-bold text-slate-900">{latest.systolic ?? '—'}</span>
+            <span className={`text-3xl font-bold ${style.text}`}>{latest.systolic ?? '—'}</span>
             <span className="text-slate-400 text-xl mx-1">/</span>
-            <span className="text-3xl font-bold text-slate-900">{latest.diastolic ?? '—'}</span>
+            <span className={`text-3xl font-bold ${style.text}`}>{latest.diastolic ?? '—'}</span>
             <span className="text-sm text-slate-500 ml-1">mmHg</span>
           </div>
           <div className="flex gap-3 mt-1">
@@ -68,7 +108,7 @@ function VitalSummaryCard({ code, data, tempUnit }) {
         const { val, unit } = applyTempUnit(latest.value, latest.unit, code, tempUnit);
         return (
           <div className="flex items-baseline gap-1">
-            <span className="text-3xl font-bold text-slate-900">{val ?? '—'}</span>
+            <span className={`text-3xl font-bold ${style.text}`}>{val ?? '—'}</span>
             <span className="text-sm text-slate-500 ml-1">{unit || config.unit}</span>
           </div>
         );
@@ -253,23 +293,26 @@ export default function PatientDetailPage() {
   const [conditions, setConditions]   = useState([]);
   const [medications, setMedications] = useState([]);
   const [documents, setDocuments]     = useState([]);
+  const [allergies, setAllergies]     = useState([]);
 
   const [loadingPatient, setLoadingPatient] = useState(true);
   const [loadingObs, setLoadingObs]         = useState(true);
   const [loadingCond, setLoadingCond]       = useState(true);
   const [loadingMeds, setLoadingMeds]       = useState(true);
   const [loadingDocs, setLoadingDocs]       = useState(true);
+  const [loadingAllergies, setLoadingAllergies] = useState(true);
   const [patientError, setPatientError]     = useState(null);
   const [obsError, setObsError]             = useState(null);
   const [condError, setCondError]           = useState(null);
   const [medsError, setMedsError]           = useState(null);
   const [docsError, setDocsError]           = useState(null);
+  const [allergiesError, setAllergiesError] = useState(null);
 
   const [vitalsView, setVitalsView]             = useState('charts');
   const [tempUnit, setTempUnit]                 = useState('C');  // 'C' | 'F'
   const [conditionFilter, setConditionFilter]   = useState('all');
   const [medicationFilter, setMedicationFilter] = useState('all');
-  const [clinicalTab, setClinicalTab]           = useState('conditions'); // conditions | medications | notes
+  const [clinicalTab, setClinicalTab]           = useState('conditions'); // conditions | medications | notes | allergies | ai
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting]                 = useState(false);
   const [activeNote, setActiveNote]             = useState(null); // { doc, text, error }
@@ -300,6 +343,11 @@ export default function PatientDetailPage() {
       .then(bundle => { setDocuments((bundle.entry || []).map(e => e.resource).filter(Boolean)); setDocsError(null); })
       .catch(err => { setDocuments([]); setDocsError(err); })
       .finally(() => setLoadingDocs(false));
+
+    fhirApi.getAllergies(id)
+      .then(bundle => { setAllergies((bundle.entry || []).map(e => e.resource).filter(Boolean)); setAllergiesError(null); })
+      .catch(err => { setAllergies([]); setAllergiesError(err); })
+      .finally(() => setLoadingAllergies(false));
   }, [id]);
 
   const handleDelete = async () => {
@@ -326,7 +374,131 @@ export default function PatientDetailPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handlePrint = () => window.print();
+  const handlePrint = () => {
+    if (!patient) return;
+    const name = getPatientName(patient);
+    const doc  = new jsPDF({ unit: 'pt', format: 'letter' });
+    const M    = 40;        // margin
+    let y      = M;
+    const W    = doc.internal.pageSize.getWidth();
+    const H    = doc.internal.pageSize.getHeight();
+
+    const ensureSpace = (needed = 20) => {
+      if (y + needed > H - M) {
+        doc.addPage();
+        y = M;
+      }
+    };
+    const heading = (text, size = 16) => {
+      ensureSpace(size + 10);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(size);
+      doc.setTextColor(15, 23, 42);
+      doc.text(text, M, y);
+      y += size + 4;
+    };
+    const subheading = (text) => {
+      ensureSpace(20);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(71, 85, 105);
+      doc.text(text, M, y);
+      y += 14;
+    };
+    const line = (text, opts = {}) => {
+      ensureSpace(14);
+      doc.setFont('helvetica', opts.bold ? 'bold' : 'normal');
+      doc.setFontSize(opts.size || 10);
+      doc.setTextColor(opts.color || 51);
+      const wrapped = doc.splitTextToSize(text, W - 2 * M);
+      doc.text(wrapped, M, y);
+      y += wrapped.length * 12;
+    };
+    const divider = () => {
+      ensureSpace(10);
+      doc.setDrawColor(226, 232, 240);
+      doc.line(M, y, W - M, y);
+      y += 10;
+    };
+
+    // Header
+    heading(`Patient Summary — ${name}`, 18);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(100);
+    doc.text(`Generated: ${new Date().toLocaleString()}`, M, y);
+    y += 18;
+    divider();
+
+    // Demographics
+    subheading('Demographics');
+    line(`Name: ${name}`);
+    line(`Gender: ${formatGender(patient?.gender)}`);
+    line(`Date of birth: ${patient?.birthDate || '—'}`);
+    line(`Phone: ${getPatientPhone(patient) || '—'}`);
+    y += 6;
+    divider();
+
+    // Vitals
+    subheading('Latest vitals');
+    let anyVital = false;
+    VITAL_ORDER.forEach(code => {
+      const config = VITAL_CONFIGS[code];
+      const series = observations[code] || [];
+      if (!series.length) return;
+      anyVital = true;
+      const latest = series[series.length - 1];
+      if (code === '55284-4') {
+        line(`${config.name}: ${latest.systolic ?? '—'}/${latest.diastolic ?? '—'} mmHg  (${formatDate(latest.date)})`);
+      } else {
+        const { val, unit } = applyTempUnit(latest.value, latest.unit, code, tempUnit);
+        const rangeS = checkVitalRange(code, val, { unit });
+        const flag   = rangeS.status === 'high' ? '  [HIGH]' : rangeS.status === 'low' ? '  [LOW]' : '';
+        line(`${config.name}: ${val ?? '—'} ${unit || config.unit}${flag}  (${formatDate(latest.date)})`);
+      }
+    });
+    if (!anyVital) line('No vital signs recorded', { color: 150 });
+    y += 6;
+    divider();
+
+    // Conditions
+    subheading(`Conditions (${conditions.length})`);
+    if (conditions.length === 0) {
+      line('No conditions recorded', { color: 150 });
+    } else {
+      conditions.forEach(c => {
+        line(`• ${getConditionName(c)} — ${getConditionStatus(c)} (${formatDate(c.onsetDateTime || c.onsetPeriod?.start || '')})`);
+      });
+    }
+    y += 6;
+    divider();
+
+    // Medications
+    subheading(`Current medications (${medications.length})`);
+    if (medications.length === 0) {
+      line('No medications recorded', { color: 150 });
+    } else {
+      medications.forEach(m => {
+        line(`• ${getMedicationName(m)} — ${getMedicationStatus(m)} (${formatDate(m.authoredOn || '')})`);
+      });
+    }
+    y += 6;
+    divider();
+
+    // Drug allergies
+    const drugAllergies = allergies.filter(isDrugAllergy);
+    subheading(`Drug allergies (${drugAllergies.length})`);
+    if (drugAllergies.length === 0) {
+      line('No drug allergies recorded', { color: 150 });
+    } else {
+      drugAllergies.forEach(a => {
+        const reactions = getAllergyReactions(a).join(', ');
+        line(`• ${getAllergyName(a)} — ${getAllergyCriticality(a)}${reactions ? ` (${reactions})` : ''}`);
+      });
+    }
+
+    doc.save(`patient_${name.replace(/\s+/g, '_')}.pdf`);
+  };
 
   // Open a clinical note in dialog. Resolves attachment data inline or via Binary fetch.
   const openNote = async (doc) => {
@@ -429,7 +601,7 @@ export default function PatientDetailPage() {
           </Button>
           <Button variant="outline" onClick={handlePrint} className="gap-2" data-testid="print-btn">
             <Printer className="w-4 h-4" />
-            Print / PDF
+            Download PDF
           </Button>
           <Button variant="outline" onClick={() => navigate(`/patient/${id}/edit`)} className="gap-2" data-testid="edit-patient-btn">
             <Edit className="w-4 h-4" />
@@ -456,15 +628,6 @@ export default function PatientDetailPage() {
         <h1 className="text-2xl font-bold">Patient Export — {name}</h1>
         <p className="text-sm text-slate-500">Generated: {new Date().toLocaleString()}</p>
       </div>
-
-      {/* AI clinical summary */}
-      <AISummaryCard
-        patient={patient}
-        observations={observations}
-        conditions={conditions}
-        medications={medications}
-        documents={documents}
-      />
 
       {/* Demographics card */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6" data-testid="demographics-card">
@@ -579,31 +742,47 @@ export default function PatientDetailPage() {
 
       {/* Clinical sections — tabbed (Conditions / Medications / Clinical Notes) */}
       <section data-testid="clinical-section">
-        <div className="flex items-center gap-2 mb-4 flex-wrap print:hidden">
-          {[
-            { key: 'conditions',  icon: <Activity className="w-4 h-4" />, label: 'Conditions',         count: conditions.length,  testid: 'tab-conditions'  },
-            { key: 'medications', icon: <Pill className="w-4 h-4" />,     label: 'Current Medications', count: medications.length, testid: 'tab-medications' },
-            { key: 'notes',       icon: <FileText className="w-4 h-4" />, label: 'Clinical Notes',     count: documents.length,   testid: 'tab-notes'       },
-          ].map(({ key, icon, label, count, testid }) => (
-            <button
-              key={key}
-              onClick={() => setClinicalTab(key)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
-                clinicalTab === key
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-              data-testid={testid}
-            >
-              {icon} {label}
-              <span className={`ml-1 inline-flex items-center justify-center min-w-[20px] h-5 rounded-full text-xs font-semibold px-1.5 ${
-                clinicalTab === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-              }`}>
-                {count}
-              </span>
-            </button>
-          ))}
-        </div>
+        <TooltipProvider delayDuration={200}>
+          <div className="flex items-center gap-2 mb-4 flex-wrap print:hidden">
+            {[
+              { key: 'conditions',  icon: <Activity className="w-4 h-4" />,     label: 'Conditions',           count: conditions.length,  testid: 'tab-conditions',  tooltip: "Click to see patient's conditions" },
+              { key: 'medications', icon: <Pill className="w-4 h-4" />,         label: 'Current Medications',  count: medications.length, testid: 'tab-medications', tooltip: "Click to see patient's current medications" },
+              { key: 'notes',       icon: <FileText className="w-4 h-4" />,     label: 'Clinical Notes',       count: documents.length,   testid: 'tab-notes',       tooltip: "Click to see patient's clinical notes" },
+              { key: 'allergies',   icon: <ShieldAlert className="w-4 h-4" />,  label: 'Drug Allergy',         count: allergies.filter(isDrugAllergy).length, testid: 'tab-allergies', tooltip: "Click to see patient's drug allergies" },
+              { key: 'ai',          icon: <Sparkles className="w-4 h-4" />,     label: 'Generate AI Summary',  count: null,               testid: 'tab-ai',          tooltip: "Click to see patient's AI clinical summary" },
+            ].map(({ key, icon, label, count, testid, tooltip }) => (
+              <UITooltip key={key}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => setClinicalTab(key)}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
+                      key === 'ai'
+                        ? clinicalTab === key
+                          ? 'bg-violet-600 text-white border-violet-600'
+                          : 'bg-white text-violet-700 border-violet-200 hover:bg-violet-50'
+                        : clinicalTab === key
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                    data-testid={testid}
+                  >
+                    {icon} {label}
+                    {count !== null && (
+                      <span className={`ml-1 inline-flex items-center justify-center min-w-[20px] h-5 rounded-full text-xs font-semibold px-1.5 ${
+                        clinicalTab === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="bg-slate-900 text-white">
+                  {tooltip}
+                </TooltipContent>
+              </UITooltip>
+            ))}
+          </div>
+        </TooltipProvider>
 
         {/* Conditions tab */}
         {clinicalTab === 'conditions' && (
@@ -781,6 +960,82 @@ export default function PatientDetailPage() {
                 </ul>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Drug Allergy tab */}
+        {clinicalTab === 'allergies' && (
+          <div data-testid="allergies-section">
+            <div className="mb-4">
+              <h2 className="text-xl font-bold text-slate-900">Drug allergies</h2>
+              <p className="text-sm text-slate-500 mt-0.5">Medication allergies (AllergyIntolerance, category=medication) recorded for the patient.</p>
+            </div>
+
+            {allergiesError && (
+              <FhirErrorBanner title="Failed to load allergies" error={allergiesError} className="mb-4" testid="allergies-error-banner" />
+            )}
+
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              {loadingAllergies ? (
+                <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              ) : (() => {
+                const drugAllergies = allergies.filter(isDrugAllergy);
+                if (drugAllergies.length === 0) {
+                  return <div className="py-10 text-center text-slate-400">No drug allergies recorded</div>;
+                }
+                return (
+                  <table className="w-full text-sm" data-testid="allergies-table">
+                    <thead>
+                      <tr className="border-b border-slate-100 bg-slate-50/50">
+                        {['Allergen', 'Code', 'Criticality', 'Reactions', 'Status', 'Recorded'].map(h => (
+                          <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {drugAllergies.map((a, i) => {
+                        const crit = getAllergyCriticality(a);
+                        const critColor =
+                          crit === 'high'   ? 'bg-red-100 text-red-700 border-red-200' :
+                          crit === 'low'    ? 'bg-amber-100 text-amber-700 border-amber-200' :
+                                              'bg-slate-100 text-slate-600 border-slate-200';
+                        return (
+                          <tr key={a.id || i} className="border-b border-slate-100 hover:bg-slate-50">
+                            <td className="px-6 py-4 font-medium text-slate-900 flex items-center gap-2">
+                              <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
+                              {getAllergyName(a)}
+                            </td>
+                            <td className="px-6 py-4 text-slate-500 font-mono text-xs">{getAllergyCode(a)}</td>
+                            <td className="px-6 py-4">
+                              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${critColor}`}>
+                                {crit.charAt(0).toUpperCase() + crit.slice(1)}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 text-slate-600">{getAllergyReactions(a).join(', ') || '—'}</td>
+                            <td className="px-6 py-4"><StatusBadge status={getAllergyClinicalStatus(a)} /></td>
+                            <td className="px-6 py-4 text-slate-600">{formatDate(getAllergyRecordedDate(a))}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* AI summary tab */}
+        {clinicalTab === 'ai' && (
+          <div data-testid="ai-summary-section">
+            <AISummaryCard
+              patient={patient}
+              observations={observations}
+              conditions={conditions}
+              medications={medications}
+              documents={documents}
+              autoGenerate
+            />
           </div>
         )}
       </section>
