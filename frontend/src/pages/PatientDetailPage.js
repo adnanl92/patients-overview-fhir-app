@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2 } from 'lucide-react';
+import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2, Download, Printer, Thermometer } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -21,8 +24,19 @@ import {
 const GENDER_SYMBOL = { male: '♂', female: '♀', other: '⚥', unknown: '?' };
 const GENDER_COLOR  = { male: 'text-blue-600', female: 'text-purple-600', other: 'text-slate-500', unknown: 'text-slate-400' };
 
+// ─── Temperature helpers ─────────────────────────────────────────────────────
+const celToFahr = (c) => Math.round((c * 9 / 5 + 32) * 10) / 10;
+const isTempCode = (code) => code === '8310-5';
+
+function applyTempUnit(value, unit, code, tempUnit) {
+  if (!isTempCode(code) || value === undefined || value === null) return { val: value, unit };
+  const isCel = unit === 'Cel' || unit === '°C' || unit === 'C' || !unit;
+  if (tempUnit === 'F' && isCel) return { val: celToFahr(value), unit: '°F' };
+  return { val: Math.round(value * 10) / 10, unit: '°C' };
+}
+
 // ─── Vital summary card ──────────────────────────────────────────────────────
-function VitalSummaryCard({ code, data }) {
+function VitalSummaryCard({ code, data, tempUnit }) {
   const config = VITAL_CONFIGS[code];
   const latest = data?.length ? data[data.length - 1] : null;
 
@@ -37,19 +51,22 @@ function VitalSummaryCard({ code, data }) {
             <span className="text-3xl font-bold text-slate-900">{latest.systolic ?? '—'}</span>
             <span className="text-slate-400 text-xl mx-1">/</span>
             <span className="text-3xl font-bold text-slate-900">{latest.diastolic ?? '—'}</span>
-            <span className="text-sm text-slate-500 ml-1">{config.unit}</span>
+            <span className="text-sm text-slate-500 ml-1">mmHg</span>
           </div>
           <div className="flex gap-3 mt-1">
             <span className="text-xs text-slate-400">Systolic</span>
             <span className="text-xs text-slate-400">Diastolic</span>
           </div>
         </>
-      ) : (
-        <div className="flex items-baseline gap-1">
-          <span className="text-3xl font-bold text-slate-900">{latest.value ?? '—'}</span>
-          <span className="text-sm text-slate-500 ml-1">{latest.unit || config.unit}</span>
-        </div>
-      )}
+      ) : (() => {
+        const { val, unit } = applyTempUnit(latest.value, latest.unit, code, tempUnit);
+        return (
+          <div className="flex items-baseline gap-1">
+            <span className="text-3xl font-bold text-slate-900">{val ?? '—'}</span>
+            <span className="text-sm text-slate-500 ml-1">{unit || config.unit}</span>
+          </div>
+        );
+      })()}
       {latest?.date && (
         <p className="text-xs text-slate-400 mt-2">{formatDate(latest.date)}</p>
       )}
@@ -58,7 +75,7 @@ function VitalSummaryCard({ code, data }) {
 }
 
 // ─── Vital line chart ────────────────────────────────────────────────────────
-function VitalChart({ code, data }) {
+function VitalChart({ code, data, tempUnit }) {
   const config = VITAL_CONFIGS[code];
   if (!data || data.length === 0) {
     return (
@@ -69,27 +86,33 @@ function VitalChart({ code, data }) {
     );
   }
 
-  const chartData = data.map(d => ({
-    date: d.date ? new Date(d.date).toLocaleDateString('en-US', { month: 'short', day: '2-digit' }) : '?',
-    value: d.value,
-    systolic: d.systolic,
-    diastolic: d.diastolic,
-  }));
+  const chartData = data.map(d => {
+    const base = {
+      date: d.date ? new Date(d.date).toLocaleDateString('en-US', { month: 'short', day: '2-digit' }) : '?',
+    };
+    if (code === '55284-4') {
+      return { ...base, systolic: d.systolic, diastolic: d.diastolic };
+    }
+    const { val } = applyTempUnit(d.value, d.unit, code, tempUnit);
+    return { ...base, value: val };
+  });
+
+  const displayUnit = isTempCode(code)
+    ? (tempUnit === 'F' ? '°F' : '°C')
+    : (config.unit);
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm" data-testid={`vital-chart-${code}`}>
       <p className="text-sm font-semibold text-slate-700 mb-4">
         {config.name}
-        <span className="ml-2 text-xs font-normal text-slate-400">({config.unit})</span>
+        <span className="ml-2 text-xs font-normal text-slate-400">({displayUnit})</span>
       </p>
       <ResponsiveContainer width="100%" height={160}>
         <LineChart data={chartData} margin={{ top: 4, right: 8, left: -10, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
           <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#94a3b8' }} />
           <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} />
-          <Tooltip
-            contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '12px' }}
-          />
+          <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
           {code === '55284-4' ? (
             <>
               <Legend wrapperStyle={{ fontSize: 11 }} />
@@ -106,37 +129,32 @@ function VitalChart({ code, data }) {
 }
 
 // ─── Vitals table ────────────────────────────────────────────────────────────
-function VitalsTable({ observations }) {
+function VitalsTable({ observations, tempUnit }) {
   const rows = [];
   VITAL_ORDER.forEach(code => {
     const config = VITAL_CONFIGS[code];
     const data   = observations[code] || [];
     data.forEach(d => {
       if (code === '55284-4') {
-        rows.push({
-          date: d.date, name: config.name,
-          value: `${d.systolic ?? '—'} / ${d.diastolic ?? '—'}`, unit: 'mmHg',
-        });
+        rows.push({ date: d.date, name: config.name, value: `${d.systolic ?? '—'} / ${d.diastolic ?? '—'}`, unit: 'mmHg' });
       } else {
-        rows.push({ date: d.date, name: config.name, value: d.value ?? '—', unit: d.unit || config.unit });
+        const { val, unit } = applyTempUnit(d.value, d.unit, code, tempUnit);
+        rows.push({ date: d.date, name: config.name, value: val ?? '—', unit: unit || config.unit });
       }
     });
   });
   rows.sort((a, b) => new Date(b.date) - new Date(a.date));
 
-  if (rows.length === 0) {
-    return <div className="py-10 text-center text-slate-400">No vitals recorded</div>;
-  }
+  if (rows.length === 0) return <div className="py-10 text-center text-slate-400">No vitals recorded</div>;
 
   return (
     <div className="overflow-x-auto" data-testid="vitals-table">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-slate-100 bg-slate-50/50">
-            <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Date</th>
-            <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Vital</th>
-            <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Value</th>
-            <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Unit</th>
+            {['Date', 'Vital', 'Value', 'Unit'].map(h => (
+              <th key={h} className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -156,29 +174,73 @@ function VitalsTable({ observations }) {
 
 // ─── Status badge ─────────────────────────────────────────────────────────────
 const STATUS_STYLES = {
-  active:    'bg-green-100 text-green-800 border border-green-200',
-  resolved:  'bg-slate-100 text-slate-700 border border-slate-200',
-  inactive:  'bg-slate-100 text-slate-600 border border-slate-200',
-  completed: 'bg-blue-50 text-blue-700 border border-blue-200',
-  stopped:   'bg-red-50 text-red-700 border border-red-200',
-  unknown:   'bg-slate-100 text-slate-500 border border-slate-200',
+  active:     'bg-green-100 text-green-800 border border-green-200',
+  resolved:   'bg-slate-100 text-slate-700 border border-slate-200',
+  inactive:   'bg-slate-100 text-slate-600 border border-slate-200',
+  completed:  'bg-blue-50 text-blue-700 border border-blue-200',
+  stopped:    'bg-red-50 text-red-700 border border-red-200',
+  recurrence: 'bg-amber-50 text-amber-700 border border-amber-200',
+  unknown:    'bg-slate-100 text-slate-500 border border-slate-200',
 };
 
 function StatusBadge({ status }) {
   const s = (status || 'unknown').toLowerCase();
-  const styles = STATUS_STYLES[s] || STATUS_STYLES.unknown;
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${styles}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[s] || STATUS_STYLES.unknown}`}>
       <CheckCircle className="w-3 h-3" />
       {s.charAt(0).toUpperCase() + s.slice(1)}
     </span>
   );
 }
 
+// ─── CSV Export ───────────────────────────────────────────────────────────────
+function buildCSV(patient, observations, conditions, medications, tempUnit) {
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [];
+
+  rows.push(['PATIENT EXPORT']);
+  rows.push(['Name',          getPatientName(patient)]);
+  rows.push(['Gender',        formatGender(patient?.gender)]);
+  rows.push(['Date of Birth', patient?.birthDate || '']);
+  rows.push(['Phone',         getPatientPhone(patient) || '']);
+  rows.push([]);
+
+  rows.push(['VITALS (LATEST)']);
+  rows.push(['Vital', 'Value', 'Unit', 'Date']);
+  VITAL_ORDER.forEach(code => {
+    const config = VITAL_CONFIGS[code];
+    const data   = observations[code] || [];
+    if (!data.length) return;
+    const latest = data[data.length - 1];
+    if (code === '55284-4') {
+      rows.push([config.name, `${latest.systolic ?? ''}/${latest.diastolic ?? ''}`, 'mmHg', formatDate(latest.date)]);
+    } else {
+      const { val, unit } = applyTempUnit(latest.value, latest.unit, code, tempUnit);
+      rows.push([config.name, val ?? '', unit || config.unit, formatDate(latest.date)]);
+    }
+  });
+  rows.push([]);
+
+  rows.push(['CONDITIONS']);
+  rows.push(['Condition', 'Code', 'Onset Date', 'Status']);
+  conditions.forEach(c => {
+    rows.push([getConditionName(c), getConditionCode(c), formatDate(c.onsetDateTime || c.onsetPeriod?.start || ''), getConditionStatus(c)]);
+  });
+  rows.push([]);
+
+  rows.push(['MEDICATIONS']);
+  rows.push(['Medication', 'Status', 'Authored On']);
+  medications.forEach(m => {
+    rows.push([getMedicationName(m), getMedicationStatus(m), formatDate(m.authoredOn || '')]);
+  });
+
+  return rows.map(r => r.map(q).join(',')).join('\n');
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function PatientDetailPage() {
-  const { id }       = useParams();
-  const navigate     = useNavigate();
+  const { id }   = useParams();
+  const navigate = useNavigate();
 
   const [patient, setPatient]         = useState(null);
   const [observations, setObs]        = useState({});
@@ -191,9 +253,33 @@ export default function PatientDetailPage() {
   const [loadingMeds, setLoadingMeds]       = useState(true);
   const [patientError, setPatientError]     = useState(null);
 
-  const [vitalsView, setVitalsView] = useState('charts'); // 'charts' | 'table'
+  const [vitalsView, setVitalsView]           = useState('charts');
+  const [tempUnit, setTempUnit]               = useState('C');  // 'C' | 'F'
+  const [conditionFilter, setConditionFilter] = useState('all');
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting]                 = useState(false);
+
+  useEffect(() => {
+    fhirApi.getPatient(id)
+      .then(p => setPatient(p))
+      .catch(err => setPatientError(err.message || 'Failed to load patient'))
+      .finally(() => setLoadingPatient(false));
+
+    fhirApi.getObservations(id)
+      .then(bundle => setObs(parseObservations(bundle)))
+      .catch(() => setObs({}))
+      .finally(() => setLoadingObs(false));
+
+    fhirApi.getConditions(id)
+      .then(bundle => setConditions((bundle.entry || []).map(e => e.resource).filter(Boolean)))
+      .catch(() => setConditions([]))
+      .finally(() => setLoadingCond(false));
+
+    fhirApi.getMedications(id)
+      .then(bundle => setMedications((bundle.entry || []).map(e => e.resource).filter(Boolean)))
+      .catch(() => setMedications([]))
+      .finally(() => setLoadingMeds(false));
+  }, [id]);
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -207,31 +293,27 @@ export default function PatientDetailPage() {
     }
   };
 
-  useEffect(() => {
-    // Fetch patient demographics
-    fhirApi.getPatient(id)
-      .then(p => setPatient(p))
-      .catch(err => setPatientError(err.message || 'Failed to load patient'))
-      .finally(() => setLoadingPatient(false));
+  const handleExportCSV = () => {
+    if (!patient) return;
+    const csv  = buildCSV(patient, observations, conditions, medications, tempUnit);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href     = url;
+    a.download = `patient_${getPatientName(patient).replace(/\s+/g, '_')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
-    // Fetch observations
-    fhirApi.getObservations(id)
-      .then(bundle => setObs(parseObservations(bundle)))
-      .catch(() => setObs({}))
-      .finally(() => setLoadingObs(false));
+  const handlePrint = () => window.print();
 
-    // Fetch conditions
-    fhirApi.getConditions(id)
-      .then(bundle => setConditions((bundle.entry || []).map(e => e.resource).filter(Boolean)))
-      .catch(() => setConditions([]))
-      .finally(() => setLoadingCond(false));
+  // Filtered conditions
+  const filteredConditions = conditionFilter === 'all'
+    ? conditions
+    : conditions.filter(c => getConditionStatus(c) === conditionFilter);
 
-    // Fetch medications
-    fhirApi.getMedications(id)
-      .then(bundle => setMedications((bundle.entry || []).map(e => e.resource).filter(Boolean)))
-      .catch(() => setMedications([]))
-      .finally(() => setLoadingMeds(false));
-  }, [id]);
+  // Unique statuses for filter dropdown
+  const conditionStatuses = [...new Set(conditions.map(c => getConditionStatus(c)))].sort();
 
   if (loadingPatient) {
     return (
@@ -260,12 +342,10 @@ export default function PatientDetailPage() {
   const gender   = patient?.gender || 'unknown';
   const phone    = getPatientPhone(patient);
 
-  const activeConditions = conditions.filter(c => getConditionStatus(c) === 'active');
-
   return (
     <div className="p-8 space-y-8" data-testid="patient-detail-page">
       {/* Breadcrumb + header */}
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between print:hidden">
         <div>
           <nav className="flex items-center gap-1.5 text-sm text-slate-500 mb-3">
             <Link to="/" className="text-blue-600 hover:underline" data-testid="breadcrumb-patients">Patients</Link>
@@ -275,13 +355,16 @@ export default function PatientDetailPage() {
           <h1 className="text-3xl font-bold text-slate-900">Patient Details</h1>
           <p className="text-sm text-slate-500 mt-1">View the patient's clinical summary from the FHIR server.</p>
         </div>
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            onClick={() => navigate(`/patient/${id}/edit`)}
-            className="gap-2"
-            data-testid="edit-patient-btn"
-          >
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <Button variant="outline" onClick={handleExportCSV} className="gap-2" data-testid="export-csv-btn">
+            <Download className="w-4 h-4" />
+            Export CSV
+          </Button>
+          <Button variant="outline" onClick={handlePrint} className="gap-2" data-testid="print-btn">
+            <Printer className="w-4 h-4" />
+            Print / PDF
+          </Button>
+          <Button variant="outline" onClick={() => navigate(`/patient/${id}/edit`)} className="gap-2" data-testid="edit-patient-btn">
             <Edit className="w-4 h-4" />
             Edit
           </Button>
@@ -294,16 +377,17 @@ export default function PatientDetailPage() {
             <Trash2 className="w-4 h-4" />
             Delete
           </Button>
-          <Button
-            variant="outline"
-            onClick={() => navigate('/')}
-            className="gap-2"
-            data-testid="back-to-patients-btn"
-          >
+          <Button variant="outline" onClick={() => navigate('/')} className="gap-2" data-testid="back-to-patients-btn">
             <ArrowLeft className="w-4 h-4" />
-            Back to patients
+            Back
           </Button>
         </div>
+      </div>
+
+      {/* Print header (only visible when printing) */}
+      <div className="hidden print:block mb-4">
+        <h1 className="text-2xl font-bold">Patient Export — {name}</h1>
+        <p className="text-sm text-slate-500">Generated: {new Date().toLocaleString()}</p>
       </div>
 
       {/* Demographics card */}
@@ -314,39 +398,15 @@ export default function PatientDetailPage() {
           </div>
           <div>
             <h2 className="text-2xl font-bold text-slate-900">{name}</h2>
-            <span className="inline-flex items-center gap-1.5 mt-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-2.5 py-1">
-              <CheckCircle className="w-3.5 h-3.5" />
-              FHIR Synced
-            </span>
           </div>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-0 divide-x divide-slate-100 border border-slate-100 rounded-lg overflow-hidden">
           {[
-            {
-              label: 'Full name',
-              icon: <User className="w-4 h-4 text-slate-400" />,
-              value: name,
-              testid: 'demo-fullname',
-            },
-            {
-              label: 'Gender',
-              icon: <span className={`text-base ${GENDER_COLOR[gender]}`}>{GENDER_SYMBOL[gender]}</span>,
-              value: formatGender(gender),
-              testid: 'demo-gender',
-            },
-            {
-              label: 'Date of birth',
-              icon: <Calendar className="w-4 h-4 text-slate-400" />,
-              value: patient?.birthDate || '—',
-              testid: 'demo-birthdate',
-            },
-            {
-              label: 'Phone number',
-              icon: <Phone className="w-4 h-4 text-slate-400" />,
-              value: phone || '—',
-              testid: 'demo-phone',
-            },
+            { label: 'Full name',      icon: <User className="w-4 h-4 text-slate-400" />,                                      value: name,                    testid: 'demo-fullname'  },
+            { label: 'Gender',         icon: <span className={`text-base ${GENDER_COLOR[gender]}`}>{GENDER_SYMBOL[gender]}</span>, value: formatGender(gender),   testid: 'demo-gender'    },
+            { label: 'Date of birth',  icon: <Calendar className="w-4 h-4 text-slate-400" />,                                  value: patient?.birthDate || '—', testid: 'demo-birthdate' },
+            { label: 'Phone number',   icon: <Phone className="w-4 h-4 text-slate-400" />,                                     value: phone || '—',             testid: 'demo-phone'     },
           ].map(({ label, icon, value, testid }) => (
             <div key={label} className="p-4">
               <p className="text-xs text-slate-400 mb-1">{label}</p>
@@ -361,10 +421,31 @@ export default function PatientDetailPage() {
 
       {/* Vitals section */}
       <section data-testid="vitals-section">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <div>
             <h2 className="text-xl font-bold text-slate-900">Vital signs</h2>
             <p className="text-sm text-slate-500 mt-0.5">Latest recorded vital measurements from the FHIR server.</p>
+          </div>
+          {/* Temperature unit toggle */}
+          <div className="flex items-center gap-2 print:hidden">
+            <Thermometer className="w-4 h-4 text-slate-400" />
+            <span className="text-sm text-slate-500">Temperature:</span>
+            <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm">
+              {['C', 'F'].map(u => (
+                <button
+                  key={u}
+                  onClick={() => setTempUnit(u)}
+                  className={`px-3 py-1.5 font-medium transition-colors ${
+                    tempUnit === u
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                  data-testid={`temp-unit-${u}`}
+                >
+                  °{u}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -373,100 +454,105 @@ export default function PatientDetailPage() {
             {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
           </div>
         ) : (
-          /* Summary cards */
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             {VITAL_ORDER.map(code => (
-              <VitalSummaryCard key={code} code={code} data={observations[code]} />
+              <VitalSummaryCard key={code} code={code} data={observations[code]} tempUnit={tempUnit} />
             ))}
           </div>
         )}
 
         {/* Chart / Table toggle */}
-        <div className="flex items-center gap-2 mb-4">
-          <button
-            onClick={() => setVitalsView('charts')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
-              vitalsView === 'charts'
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-            data-testid="vitals-chart-toggle"
-          >
-            <BarChart2 className="w-4 h-4" />
-            Chart view
-          </button>
-          <button
-            onClick={() => setVitalsView('table')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
-              vitalsView === 'table'
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-            data-testid="vitals-table-toggle"
-          >
-            <Table className="w-4 h-4" />
-            Table view
-          </button>
+        <div className="flex items-center gap-2 mb-4 print:hidden">
+          {[
+            { key: 'charts', icon: <BarChart2 className="w-4 h-4" />, label: 'Chart view',  testid: 'vitals-chart-toggle' },
+            { key: 'table',  icon: <Table className="w-4 h-4" />,     label: 'Table view', testid: 'vitals-table-toggle' },
+          ].map(({ key, icon, label, testid }) => (
+            <button
+              key={key}
+              onClick={() => setVitalsView(key)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
+                vitalsView === key
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+              data-testid={testid}
+            >
+              {icon} {label}
+            </button>
+          ))}
         </div>
 
-        {/* Charts or Table */}
         {loadingObs ? (
           <Skeleton className="h-64 w-full rounded-xl" />
         ) : vitalsView === 'charts' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {VITAL_ORDER.map(code => (
-              <VitalChart key={code} code={code} data={observations[code] || []} />
+              <VitalChart key={code} code={code} data={observations[code] || []} tempUnit={tempUnit} />
             ))}
           </div>
         ) : (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <VitalsTable observations={observations} />
+            <VitalsTable observations={observations} tempUnit={tempUnit} />
           </div>
         )}
       </section>
 
       {/* Conditions */}
       <section data-testid="conditions-section">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <div>
             <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold text-slate-900">Active conditions</h2>
+              <h2 className="text-xl font-bold text-slate-900">Conditions</h2>
               <span className="text-sm font-semibold text-green-700 bg-green-100 border border-green-200 rounded-full px-2.5 py-0.5">
-                {activeConditions.length} active
+                {conditions.filter(c => getConditionStatus(c) === 'active').length} active
               </span>
             </div>
-            <p className="text-sm text-slate-500 mt-0.5">Current active conditions recorded for the patient.</p>
+            <p className="text-sm text-slate-500 mt-0.5">Conditions recorded for the patient.</p>
           </div>
+          {/* Filter by status */}
+          {conditionStatuses.length > 0 && (
+            <div className="flex items-center gap-2 print:hidden">
+              <span className="text-sm text-slate-500">Filter:</span>
+              <Select value={conditionFilter} onValueChange={setConditionFilter}>
+                <SelectTrigger className="w-40 h-8 text-sm" data-testid="condition-filter-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  {conditionStatuses.map(s => (
+                    <SelectItem key={s} value={s}>
+                      {s.charAt(0).toUpperCase() + s.slice(1)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           {loadingCond ? (
-            <div className="p-6 space-y-3">
-              {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+            <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+          ) : filteredConditions.length === 0 ? (
+            <div className="py-10 text-center text-slate-400">
+              {conditions.length === 0 ? 'No conditions recorded' : `No conditions with status "${conditionFilter}"`}
             </div>
-          ) : conditions.length === 0 ? (
-            <div className="py-10 text-center text-slate-400">No conditions recorded</div>
           ) : (
             <table className="w-full text-sm" data-testid="conditions-table">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/50">
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Condition</th>
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Code</th>
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Onset date</th>
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Clinical status</th>
+                  {['Condition', 'Code', 'Onset date', 'Clinical status'].map(h => (
+                    <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {conditions.map((cond, i) => (
+                {filteredConditions.map((cond, i) => (
                   <tr key={cond.id || i} className="border-b border-slate-100 hover:bg-slate-50">
                     <td className="px-6 py-4 font-medium text-slate-900">{getConditionName(cond)}</td>
                     <td className="px-6 py-4 text-slate-500 font-mono text-xs">{getConditionCode(cond)}</td>
-                    <td className="px-6 py-4 text-slate-600">
-                      {formatDate(cond.onsetDateTime || cond.onsetPeriod?.start || '')}
-                    </td>
-                    <td className="px-6 py-4">
-                      <StatusBadge status={getConditionStatus(cond)} />
-                    </td>
+                    <td className="px-6 py-4 text-slate-600">{formatDate(cond.onsetDateTime || cond.onsetPeriod?.start || '')}</td>
+                    <td className="px-6 py-4"><StatusBadge status={getConditionStatus(cond)} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -484,27 +570,23 @@ export default function PatientDetailPage() {
 
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           {loadingMeds ? (
-            <div className="p-6 space-y-3">
-              {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
-            </div>
+            <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
           ) : medications.length === 0 ? (
             <div className="py-10 text-center text-slate-400">No medications recorded</div>
           ) : (
             <table className="w-full text-sm" data-testid="medications-table">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/50">
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Medication</th>
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Status</th>
-                  <th className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">Authored on</th>
+                  {['Medication', 'Status', 'Authored on'].map(h => (
+                    <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {medications.map((med, i) => (
                   <tr key={med.id || i} className="border-b border-slate-100 hover:bg-slate-50">
                     <td className="px-6 py-4 font-medium text-slate-900">{getMedicationName(med)}</td>
-                    <td className="px-6 py-4">
-                      <StatusBadge status={getMedicationStatus(med)} />
-                    </td>
+                    <td className="px-6 py-4"><StatusBadge status={getMedicationStatus(med)} /></td>
                     <td className="px-6 py-4 text-slate-600">{formatDate(med.authoredOn || '')}</td>
                   </tr>
                 ))}

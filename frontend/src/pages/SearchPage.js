@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, X, CheckCircle, ChevronLeft, ChevronRight, MoreVertical } from 'lucide-react';
+import { Search, X, ChevronLeft, ChevronRight, MoreVertical } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -115,10 +115,6 @@ export default function SearchPage() {
               <X className="w-3.5 h-3.5 text-slate-600" />
             </button>
           )}
-        </div>
-        <div className="flex items-center gap-1.5 text-sm text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-3 py-1.5">
-          <CheckCircle className="w-4 h-4" />
-          Supports partial match
         </div>
       </div>
 

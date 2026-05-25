@@ -57,11 +57,14 @@ async def health():
 
 @api_router.get("/fhir/{path:path}")
 async def fhir_proxy_get(path: str, request: Request):
-    url = f"{FHIR_BASE_URL}/{path}"
-    params = dict(request.query_params)
-    logger.info(f"FHIR GET {url} params={list(params.keys())}")
+    # Use raw query string to avoid double URL-encoding (commas in code=x,y,z)
+    raw_qs = str(request.url.query)
+    fhir_url = f"{FHIR_BASE_URL}/{path}"
+    if raw_qs:
+        fhir_url = f"{fhir_url}?{raw_qs}"
+    logger.info(f"FHIR GET {fhir_url}")
     async with httpx.AsyncClient(timeout=30.0) as c:
-        resp = await c.get(url, params=params, headers=get_fhir_headers())
+        resp = await c.get(fhir_url, headers=get_fhir_headers())
     return Response(
         content=resp.content,
         status_code=resp.status_code,
