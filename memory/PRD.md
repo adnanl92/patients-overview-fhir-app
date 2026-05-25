@@ -9,44 +9,40 @@ Build a Patient Management App that connects to a FHIR R4 server.
 ## Architecture
 - **Frontend**: React + Tailwind CSS + shadcn/ui + Recharts + React Router v7
 - **Backend**: FastAPI + httpx (FHIR proxy) + Motor (MongoDB for activity log)
-- **FHIR Proxy**: `/api/fhir/{path}` forwards GET/POST/PUT/DELETE to FHIR server with Authorization header
-- **Activity Log**: MongoDB collection `activity_log` — POST `/api/activity/log`, GET `/api/activity`
+- **FHIR Proxy**: `/api/fhir/*` — GET uses raw query string (no double-encoding), POST/PUT/DELETE with Bearer token
+- **Activity Log**: MongoDB collection → POST `/api/activity/log`, GET `/api/activity`
 
 ## What's Been Implemented (Feb 2026)
 
 ### Session 1 — MVP
-1. Backend FHIR Proxy — GET, POST, PUT `/api/fhir/*` with Bearer token
-2. Patients List Page (`/`) — Table with avatars, name, gender, DOB, action menu, pagination, inline search
-3. Search Page (`/search`) — Dedicated search with debounce, partial match badge
-4. Create Patient Page (`/create`) — FHIR R4 POST with name/gender/DOB/phone
-5. Edit Patient Page (`/patient/:id/edit`) — Pre-filled form, FHIR R4 PUT
-6. Patient Detail Page (`/patient/:id`) — Demographics, vitals summary cards, Chart/Table toggle, conditions, medications
+- FHIR proxy backend (GET/POST/PUT)
+- Patients list, Search, Create, Edit pages
+- Patient Detail: demographics, vitals charts/table toggle, conditions, medications
 
-### Session 2 — Enhancements
-7. DELETE proxy endpoint — Backend DELETE /api/fhir/{path}
-8. Activity Logging — POST `/api/activity/log`, GET `/api/activity` (MongoDB)
-9. Delete Patient — AlertDialog confirmation, activity logged
-10. Activity Log Page (`/activity`) — Audit trail with action badges
-11. Custom DatePicker — shadcn Calendar + Popover, month/year dropdown (1900–today)
-12. Vitals Bug Fix — Parser checks ALL coding[] entries; BP code 85354-9 (US Core) supported; O2 sat alt code 2708-6 included
+### Session 2 — P1 Features
+- DELETE proxy + delete patient with AlertDialog confirmation
+- Activity log page (MongoDB audit trail)
+- Custom DatePicker (shadcn Calendar + Popover with year/month dropdowns)
+- Blood pressure fix: supports code `85354-9` (US Core)
+- O2 sat fix: checks ALL `code.coding[]` entries, not just `coding[0]`
 
-## User Personas
-- Healthcare professionals (doctors, nurses, administrators)
-
-## Core Requirements (Static)
-- FHIR R4 compliant Patient resources
-- No local state / mock data
-- Secure: Bearer token only on backend
+### Session 3 — P1/P2 Features
+- **Temperature unit toggle** (°C ↔ °F) — converts from FHIR "Cel" to display
+- **Export CSV** — patient demographics + latest vitals + conditions + medications
+- **Print/PDF** — `window.print()` with print CSS (hides sidebar, clean layout)
+- **Conditions filter** — dynamic dropdown by clinical status (active/inactive/resolved/etc.)
+- Removed "FHIR Synced" badge from patient detail page
+- Removed "Supports partial match" badge from search page
+- Fixed GET proxy to pass raw query string (avoids `%2C` double-encoding for comma-separated codes)
 
 ## Prioritized Backlog
 ### P1 (Next)
-- [ ] Export patient data (PDF/CSV)
+- [ ] Export PDF with richer formatting (jsPDF / html2canvas)
 - [ ] Better FHIR OperationOutcome error messages UI
-- [ ] Temperature unit toggle (Celsius ↔ Fahrenheit)
-- [ ] Conditions filter by clinical status
+- [ ] Medications filter by status
 
 ### P2 (Future)
-- [ ] Advanced filtering (gender, DOB range)
-- [ ] Vitals trend analysis / clinical alerts
-- [ ] Bulk patient operations
-- [ ] Patient notes / AI summary
+- [ ] Advanced patient filtering (gender, DOB range)
+- [ ] Vitals trend alerts (out-of-range flags)
+- [ ] AI patient summary (Claude/GPT summarize conditions + medications)
+- [ ] Bulk patient export
