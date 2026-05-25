@@ -1,0 +1,88 @@
+{
+  "theme": "light",
+  "archetype": "Clean Medical Professional (Variation of Archetype 1 & 4)",
+  "global_rules": [
+    "Light theme only. Backgrounds must be pure white or very light gray (slate-50).",
+    "Primary accent color must be Blue (#2563EB).",
+    "All interactive and key informational elements MUST include a data-testid attribute (kebab-case, role-based).",
+    "Use .js files for React components, NOT .tsx.",
+    "Ensure optical alignment over geometrical alignment.",
+    "Never use raw HTML <input> or <select>, always use Shadcn UI components.",
+    "No dark mode support required."
+  ],
+  "typography": {
+    "fonts": {
+      "headings": "Manrope, sans-serif",
+      "body": "Figtree, sans-serif"
+    },
+    "hierarchy": {
+      "h1": "text-3xl sm:text-4xl font-bold tracking-tight text-slate-900",
+      "h2": "text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900",
+      "h3": "text-xl font-semibold text-slate-800",
+      "h4": "text-lg font-medium text-slate-800",
+      "body": "text-base text-slate-600",
+      "small": "text-sm text-slate-500",
+      "label": "text-xs font-bold uppercase tracking-[0.1em] text-slate-500"
+    }
+  },
+  "colors": {
+    "background": "bg-slate-50",
+    "surface": "bg-white",
+    "primary": "bg-blue-600 hover:bg-blue-700 text-white",
+    "primary_muted": "bg-blue-50 text-blue-700",
+    "text_main": "text-slate-900",
+    "text_muted": "text-slate-500",
+    "border": "border-slate-200",
+    "avatars": [
+      "bg-blue-100 text-blue-700",
+      "bg-green-100 text-green-700",
+      "bg-purple-100 text-purple-700",
+      "bg-pink-100 text-pink-700",
+      "bg-amber-100 text-amber-700"
+    ],
+    "status_badges": {
+      "active": "bg-green-100 text-green-800",
+      "resolved": "bg-slate-100 text-slate-800",
+      "fhir_synced": "bg-blue-50 text-blue-700 border border-blue-200"
+    }
+  },
+  "layout_and_spacing": {
+    "sidebar": "w-64 h-screen fixed left-0 top-0 bg-white border-r border-slate-200 flex flex-col",
+    "main_content": "ml-64 min-h-screen bg-slate-50 p-8",
+    "cards": "bg-white rounded-xl border border-slate-200 shadow-sm p-6",
+    "grid": "Dashboard bento style: grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-6",
+    "tables": "w-full text-sm. Header: text-xs uppercase tracking-wider bg-slate-50/50. Rows: hover:bg-slate-50 cursor-pointer border-b border-slate-100"
+  },
+  "components": {
+    "sidebar_navigation": {
+      "container": "px-4 py-6 space-y-1",
+      "brand": "flex items-center gap-3 px-2 pb-8 text-xl font-bold text-slate-900",
+      "active_link": "flex items-center gap-3 px-3 py-2 bg-blue-50 text-blue-700 font-medium rounded-lg",
+      "inactive_link": "flex items-center gap-3 px-3 py-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-colors"
+    },
+    "avatars": "w-10 h-10 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
+    "charts": "Recharts LineChart. monotone curves, stroke #2563EB, activeDot r: 6. CartesianGrid strokeDasharray 3 3 color #e2e8f0.",
+    "forms": "Shadcn UI Input/Select. 1px border-slate-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500",
+    "badges": "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold",
+    "tabs": "Shadcn Tabs. Use for Chart/Table toggle on vitals section."
+  },
+  "icons_and_media": {
+    "library": "lucide-react",
+    "usage": "strokeWidth={2}. Sidebar: 20px. Actions: 16px. Gender: use User, Activity, Heart, Thermometer etc for vitals.",
+    "image_urls": {}
+  },
+  "motion_and_interactions": {
+    "hover": "Hover states must have higher contrast or clear background shifts (e.g., hover:bg-slate-100).",
+    "buttons": "transition-all duration-200 hover:-translate-y-[1px] active:translate-y-0 shadow-sm",
+    "page_transitions": "Simple fade in using Framer Motion or pure CSS (animate-in fade-in duration-500)."
+  },
+  "instructions_to_main_agent": [
+    "1. Setup standard React project with Tailwind, Shadcn UI, and lucide-react. Use .js extensions.",
+    "2. Build the Layout wrapper component featuring the fixed left sidebar (w-64) and main content area (ml-64).",
+    "3. Sidebar must include FHIR Demo branding and navigation links (Home, Search, Create Patient).",
+    "4. Patients List Page: Use Shadcn Table. Include search bar, pagination, and Create button. Rows should display avatars with pastel colors based on initials.",
+    "5. Patient Details Page: Implement breadcrumbs. Display Demographics card. Use Recharts for Vitals with a toggle for Table view.",
+    "6. Include Conditions and Medications in separate Shadcn Tables inside cards. Use Status Badges for clinical statuses.",
+    "7. Add `data-testid` attributes to ALL interactive elements (buttons, inputs, links, table rows) using kebab-case role-based names (e.g., data-testid='patient-list-row', data-testid='sidebar-nav-home')."
+  ]
+}
