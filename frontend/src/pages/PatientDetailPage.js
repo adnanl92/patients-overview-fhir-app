@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2, Download, Printer, Thermometer } from 'lucide-react';
+import { ArrowLeft, Edit, BarChart2, Table, CheckCircle, User, Calendar, Phone, Trash2, Download, Printer, Thermometer, FileText, Pill, Activity, ExternalLink } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
@@ -13,12 +13,18 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
+} from '@/components/ui/dialog';
+import FhirErrorBanner from '@/components/FhirErrorBanner';
+import AISummaryCard from '@/components/AISummaryCard';
 import { fhirApi, activityApi } from '@/lib/api';
 import {
   getPatientName, getPatientInitials, getAvatarColor, formatGender, getPatientPhone,
   parseObservations, VITAL_CONFIGS, VITAL_ORDER,
   getConditionName, getConditionCode, getConditionStatus,
   getMedicationName, getMedicationStatus, formatDate,
+  getDocumentTitle, getDocumentDate, getDocumentStatus, getDocumentAttachments, decodeBase64Utf8,
 } from '@/lib/fhirUtils';
 
 const GENDER_SYMBOL = { male: '♂', female: '♀', other: '⚥', unknown: '?' };
@@ -246,39 +252,54 @@ export default function PatientDetailPage() {
   const [observations, setObs]        = useState({});
   const [conditions, setConditions]   = useState([]);
   const [medications, setMedications] = useState([]);
+  const [documents, setDocuments]     = useState([]);
 
   const [loadingPatient, setLoadingPatient] = useState(true);
   const [loadingObs, setLoadingObs]         = useState(true);
   const [loadingCond, setLoadingCond]       = useState(true);
   const [loadingMeds, setLoadingMeds]       = useState(true);
+  const [loadingDocs, setLoadingDocs]       = useState(true);
   const [patientError, setPatientError]     = useState(null);
+  const [obsError, setObsError]             = useState(null);
+  const [condError, setCondError]           = useState(null);
+  const [medsError, setMedsError]           = useState(null);
+  const [docsError, setDocsError]           = useState(null);
 
-  const [vitalsView, setVitalsView]           = useState('charts');
-  const [tempUnit, setTempUnit]               = useState('C');  // 'C' | 'F'
-  const [conditionFilter, setConditionFilter] = useState('all');
+  const [vitalsView, setVitalsView]             = useState('charts');
+  const [tempUnit, setTempUnit]                 = useState('C');  // 'C' | 'F'
+  const [conditionFilter, setConditionFilter]   = useState('all');
+  const [medicationFilter, setMedicationFilter] = useState('all');
+  const [clinicalTab, setClinicalTab]           = useState('conditions'); // conditions | medications | notes
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting]                 = useState(false);
+  const [activeNote, setActiveNote]             = useState(null); // { doc, text, error }
+  const [noteLoading, setNoteLoading]           = useState(false);
 
   useEffect(() => {
     fhirApi.getPatient(id)
       .then(p => setPatient(p))
-      .catch(err => setPatientError(err.message || 'Failed to load patient'))
+      .catch(err => setPatientError(err))
       .finally(() => setLoadingPatient(false));
 
     fhirApi.getObservations(id)
-      .then(bundle => setObs(parseObservations(bundle)))
-      .catch(() => setObs({}))
+      .then(bundle => { setObs(parseObservations(bundle)); setObsError(null); })
+      .catch(err => { setObs({}); setObsError(err); })
       .finally(() => setLoadingObs(false));
 
     fhirApi.getConditions(id)
-      .then(bundle => setConditions((bundle.entry || []).map(e => e.resource).filter(Boolean)))
-      .catch(() => setConditions([]))
+      .then(bundle => { setConditions((bundle.entry || []).map(e => e.resource).filter(Boolean)); setCondError(null); })
+      .catch(err => { setConditions([]); setCondError(err); })
       .finally(() => setLoadingCond(false));
 
     fhirApi.getMedications(id)
-      .then(bundle => setMedications((bundle.entry || []).map(e => e.resource).filter(Boolean)))
-      .catch(() => setMedications([]))
+      .then(bundle => { setMedications((bundle.entry || []).map(e => e.resource).filter(Boolean)); setMedsError(null); })
+      .catch(err => { setMedications([]); setMedsError(err); })
       .finally(() => setLoadingMeds(false));
+
+    fhirApi.getDocuments(id)
+      .then(bundle => { setDocuments((bundle.entry || []).map(e => e.resource).filter(Boolean)); setDocsError(null); })
+      .catch(err => { setDocuments([]); setDocsError(err); })
+      .finally(() => setLoadingDocs(false));
   }, [id]);
 
   const handleDelete = async () => {
@@ -307,13 +328,59 @@ export default function PatientDetailPage() {
 
   const handlePrint = () => window.print();
 
+  // Open a clinical note in dialog. Resolves attachment data inline or via Binary fetch.
+  const openNote = async (doc) => {
+    setActiveNote({ doc, text: '', error: null, contentType: null, url: null });
+    const attachments = getDocumentAttachments(doc);
+    if (attachments.length === 0) {
+      setActiveNote({ doc, text: '', error: new Error('This note has no attachment content.'), contentType: null, url: null });
+      return;
+    }
+    // Pick first text attachment if available, else first
+    const att = attachments.find(a => (a.contentType || '').startsWith('text/')) || attachments[0];
+
+    // Inline base64 data
+    if (att.data) {
+      const decoded = decodeBase64Utf8(att.data);
+      setActiveNote({ doc, text: decoded, error: null, contentType: att.contentType, url: null });
+      return;
+    }
+    // URL — try to fetch Binary via proxy if it's a Binary/{id} reference
+    if (att.url) {
+      const binaryMatch = att.url.match(/(?:^|\/)Binary\/([^/?#]+)/);
+      if (binaryMatch) {
+        setNoteLoading(true);
+        try {
+          const bin = await fhirApi.getBinary(binaryMatch[1]);
+          const decoded = bin?.data ? decodeBase64Utf8(bin.data) : '';
+          setActiveNote({ doc, text: decoded, error: decoded ? null : new Error('Binary returned no decodable text content.'), contentType: bin?.contentType || att.contentType, url: att.url });
+        } catch (err) {
+          setActiveNote({ doc, text: '', error: err, contentType: att.contentType, url: att.url });
+        } finally {
+          setNoteLoading(false);
+        }
+        return;
+      }
+      // External URL — just expose it for "Open" button
+      setActiveNote({ doc, text: '', error: null, contentType: att.contentType, url: att.url });
+      return;
+    }
+    setActiveNote({ doc, text: '', error: new Error('Attachment has no inline data or URL.'), contentType: att.contentType, url: null });
+  };
+
   // Filtered conditions
   const filteredConditions = conditionFilter === 'all'
     ? conditions
     : conditions.filter(c => getConditionStatus(c) === conditionFilter);
 
-  // Unique statuses for filter dropdown
-  const conditionStatuses = [...new Set(conditions.map(c => getConditionStatus(c)))].sort();
+  // Filtered medications
+  const filteredMedications = medicationFilter === 'all'
+    ? medications
+    : medications.filter(m => getMedicationStatus(m) === medicationFilter);
+
+  // Unique statuses for filter dropdowns
+  const conditionStatuses  = [...new Set(conditions.map(c => getConditionStatus(c)))].sort();
+  const medicationStatuses = [...new Set(medications.map(m => getMedicationStatus(m)))].sort();
 
   if (loadingPatient) {
     return (
@@ -327,9 +394,9 @@ export default function PatientDetailPage() {
 
   if (patientError) {
     return (
-      <div className="p-8 text-center">
-        <p className="text-red-500">{patientError}</p>
-        <button onClick={() => navigate('/')} className="mt-3 text-sm text-blue-600 hover:underline">
+      <div className="p-8 space-y-4">
+        <FhirErrorBanner title="Failed to load patient" error={patientError} testid="patient-error-banner" />
+        <button onClick={() => navigate('/')} className="text-sm text-blue-600 hover:underline">
           Back to patients
         </button>
       </div>
@@ -390,6 +457,15 @@ export default function PatientDetailPage() {
         <p className="text-sm text-slate-500">Generated: {new Date().toLocaleString()}</p>
       </div>
 
+      {/* AI clinical summary */}
+      <AISummaryCard
+        patient={patient}
+        observations={observations}
+        conditions={conditions}
+        medications={medications}
+        documents={documents}
+      />
+
       {/* Demographics card */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6" data-testid="demographics-card">
         <div className="flex items-center gap-4 mb-6">
@@ -449,6 +525,10 @@ export default function PatientDetailPage() {
           </div>
         </div>
 
+        {obsError && (
+          <FhirErrorBanner title="Failed to load vitals" error={obsError} className="mb-4" testid="vitals-error-banner" />
+        )}
+
         {loadingObs ? (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
@@ -497,104 +577,256 @@ export default function PatientDetailPage() {
         )}
       </section>
 
-      {/* Conditions */}
-      <section data-testid="conditions-section">
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold text-slate-900">Conditions</h2>
-              <span className="text-sm font-semibold text-green-700 bg-green-100 border border-green-200 rounded-full px-2.5 py-0.5">
-                {conditions.filter(c => getConditionStatus(c) === 'active').length} active
+      {/* Clinical sections — tabbed (Conditions / Medications / Clinical Notes) */}
+      <section data-testid="clinical-section">
+        <div className="flex items-center gap-2 mb-4 flex-wrap print:hidden">
+          {[
+            { key: 'conditions',  icon: <Activity className="w-4 h-4" />, label: 'Conditions',         count: conditions.length,  testid: 'tab-conditions'  },
+            { key: 'medications', icon: <Pill className="w-4 h-4" />,     label: 'Current Medications', count: medications.length, testid: 'tab-medications' },
+            { key: 'notes',       icon: <FileText className="w-4 h-4" />, label: 'Clinical Notes',     count: documents.length,   testid: 'tab-notes'       },
+          ].map(({ key, icon, label, count, testid }) => (
+            <button
+              key={key}
+              onClick={() => setClinicalTab(key)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
+                clinicalTab === key
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+              data-testid={testid}
+            >
+              {icon} {label}
+              <span className={`ml-1 inline-flex items-center justify-center min-w-[20px] h-5 rounded-full text-xs font-semibold px-1.5 ${
+                clinicalTab === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+              }`}>
+                {count}
               </span>
+            </button>
+          ))}
+        </div>
+
+        {/* Conditions tab */}
+        {clinicalTab === 'conditions' && (
+          <div data-testid="conditions-section">
+            <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+              <div>
+                <div className="flex items-center gap-3">
+                  <h2 className="text-xl font-bold text-slate-900">Conditions</h2>
+                  <span className="text-sm font-semibold text-green-700 bg-green-100 border border-green-200 rounded-full px-2.5 py-0.5">
+                    {conditions.filter(c => getConditionStatus(c) === 'active').length} active
+                  </span>
+                </div>
+                <p className="text-sm text-slate-500 mt-0.5">Conditions recorded for the patient.</p>
+              </div>
+              {conditionStatuses.length > 0 && (
+                <div className="flex items-center gap-2 print:hidden">
+                  <span className="text-sm text-slate-500">Filter:</span>
+                  <Select value={conditionFilter} onValueChange={setConditionFilter}>
+                    <SelectTrigger className="w-40 h-8 text-sm" data-testid="condition-filter-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All statuses</SelectItem>
+                      {conditionStatuses.map(s => (
+                        <SelectItem key={s} value={s}>
+                          {s.charAt(0).toUpperCase() + s.slice(1)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
-            <p className="text-sm text-slate-500 mt-0.5">Conditions recorded for the patient.</p>
+
+            {condError && (
+              <FhirErrorBanner title="Failed to load conditions" error={condError} className="mb-4" testid="conditions-error-banner" />
+            )}
+
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              {loadingCond ? (
+                <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              ) : filteredConditions.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">
+                  {conditions.length === 0 ? 'No conditions recorded' : `No conditions with status "${conditionFilter}"`}
+                </div>
+              ) : (
+                <table className="w-full text-sm" data-testid="conditions-table">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50/50">
+                      {['Condition', 'Code', 'Onset date', 'Clinical status'].map(h => (
+                        <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredConditions.map((cond, i) => (
+                      <tr key={cond.id || i} className="border-b border-slate-100 hover:bg-slate-50">
+                        <td className="px-6 py-4 font-medium text-slate-900">{getConditionName(cond)}</td>
+                        <td className="px-6 py-4 text-slate-500 font-mono text-xs">{getConditionCode(cond)}</td>
+                        <td className="px-6 py-4 text-slate-600">{formatDate(cond.onsetDateTime || cond.onsetPeriod?.start || '')}</td>
+                        <td className="px-6 py-4"><StatusBadge status={getConditionStatus(cond)} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
-          {/* Filter by status */}
-          {conditionStatuses.length > 0 && (
-            <div className="flex items-center gap-2 print:hidden">
-              <span className="text-sm text-slate-500">Filter:</span>
-              <Select value={conditionFilter} onValueChange={setConditionFilter}>
-                <SelectTrigger className="w-40 h-8 text-sm" data-testid="condition-filter-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All statuses</SelectItem>
-                  {conditionStatuses.map(s => (
-                    <SelectItem key={s} value={s}>
-                      {s.charAt(0).toUpperCase() + s.slice(1)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-        </div>
+        )}
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          {loadingCond ? (
-            <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
-          ) : filteredConditions.length === 0 ? (
-            <div className="py-10 text-center text-slate-400">
-              {conditions.length === 0 ? 'No conditions recorded' : `No conditions with status "${conditionFilter}"`}
+        {/* Medications tab */}
+        {clinicalTab === 'medications' && (
+          <div data-testid="medications-section">
+            <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">Current medications</h2>
+                <p className="text-sm text-slate-500 mt-0.5">Active medication requests from the FHIR server.</p>
+              </div>
+              {medicationStatuses.length > 0 && (
+                <div className="flex items-center gap-2 print:hidden">
+                  <span className="text-sm text-slate-500">Filter:</span>
+                  <Select value={medicationFilter} onValueChange={setMedicationFilter}>
+                    <SelectTrigger className="w-40 h-8 text-sm" data-testid="medication-filter-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All statuses</SelectItem>
+                      {medicationStatuses.map(s => (
+                        <SelectItem key={s} value={s}>
+                          {s.charAt(0).toUpperCase() + s.slice(1)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
-          ) : (
-            <table className="w-full text-sm" data-testid="conditions-table">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/50">
-                  {['Condition', 'Code', 'Onset date', 'Clinical status'].map(h => (
-                    <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+
+            {medsError && (
+              <FhirErrorBanner title="Failed to load medications" error={medsError} className="mb-4" testid="medications-error-banner" />
+            )}
+
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              {loadingMeds ? (
+                <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              ) : filteredMedications.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">
+                  {medications.length === 0 ? 'No medications recorded' : `No medications with status "${medicationFilter}"`}
+                </div>
+              ) : (
+                <table className="w-full text-sm" data-testid="medications-table">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50/50">
+                      {['Medication', 'Status', 'Authored on'].map(h => (
+                        <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredMedications.map((med, i) => (
+                      <tr key={med.id || i} className="border-b border-slate-100 hover:bg-slate-50">
+                        <td className="px-6 py-4 font-medium text-slate-900">{getMedicationName(med)}</td>
+                        <td className="px-6 py-4"><StatusBadge status={getMedicationStatus(med)} /></td>
+                        <td className="px-6 py-4 text-slate-600">{formatDate(med.authoredOn || '')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Clinical Notes tab */}
+        {clinicalTab === 'notes' && (
+          <div data-testid="notes-section">
+            <div className="mb-4">
+              <h2 className="text-xl font-bold text-slate-900">Clinical notes</h2>
+              <p className="text-sm text-slate-500 mt-0.5">DocumentReference records from the FHIR server. Click a note to view its content.</p>
+            </div>
+
+            {docsError && (
+              <FhirErrorBanner title="Failed to load clinical notes" error={docsError} className="mb-4" testid="notes-error-banner" />
+            )}
+
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              {loadingDocs ? (
+                <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              ) : documents.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">No clinical notes recorded</div>
+              ) : (
+                <ul className="divide-y divide-slate-100" data-testid="notes-list">
+                  {documents.map((doc, i) => (
+                    <li key={doc.id || i} className="flex items-center justify-between gap-4 px-6 py-4 hover:bg-slate-50">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+                          <span className="font-medium text-slate-900 truncate">{getDocumentTitle(doc)}</span>
+                          <StatusBadge status={getDocumentStatus(doc)} />
+                        </div>
+                        <p className="text-xs text-slate-500 mt-1 ml-7">{formatDate(getDocumentDate(doc))}</p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openNote(doc)}
+                        className="gap-2 shrink-0"
+                        data-testid={`view-note-btn-${doc.id || i}`}
+                      >
+                        <FileText className="w-4 h-4" />
+                        View note
+                      </Button>
+                    </li>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredConditions.map((cond, i) => (
-                  <tr key={cond.id || i} className="border-b border-slate-100 hover:bg-slate-50">
-                    <td className="px-6 py-4 font-medium text-slate-900">{getConditionName(cond)}</td>
-                    <td className="px-6 py-4 text-slate-500 font-mono text-xs">{getConditionCode(cond)}</td>
-                    <td className="px-6 py-4 text-slate-600">{formatDate(cond.onsetDateTime || cond.onsetPeriod?.start || '')}</td>
-                    <td className="px-6 py-4"><StatusBadge status={getConditionStatus(cond)} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Medications */}
-      <section data-testid="medications-section">
-        <div className="mb-4">
-          <h2 className="text-xl font-bold text-slate-900">Current medications</h2>
-          <p className="text-sm text-slate-500 mt-0.5">Active medication requests from the FHIR server.</p>
-        </div>
+      {/* Clinical note dialog */}
+      <Dialog open={!!activeNote} onOpenChange={(open) => { if (!open) setActiveNote(null); }}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col" data-testid="note-dialog">
+          <DialogHeader>
+            <DialogTitle>{activeNote ? getDocumentTitle(activeNote.doc) : 'Clinical note'}</DialogTitle>
+            <DialogDescription>
+              {activeNote?.doc ? formatDate(getDocumentDate(activeNote.doc)) : ''}
+              {activeNote?.contentType ? <span className="ml-2 font-mono text-xs">{activeNote.contentType}</span> : null}
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          {loadingMeds ? (
-            <div className="p-6 space-y-3">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
-          ) : medications.length === 0 ? (
-            <div className="py-10 text-center text-slate-400">No medications recorded</div>
-          ) : (
-            <table className="w-full text-sm" data-testid="medications-table">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/50">
-                  {['Medication', 'Status', 'Authored on'].map(h => (
-                    <th key={h} className="text-left px-6 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {medications.map((med, i) => (
-                  <tr key={med.id || i} className="border-b border-slate-100 hover:bg-slate-50">
-                    <td className="px-6 py-4 font-medium text-slate-900">{getMedicationName(med)}</td>
-                    <td className="px-6 py-4"><StatusBadge status={getMedicationStatus(med)} /></td>
-                    <td className="px-6 py-4 text-slate-600">{formatDate(med.authoredOn || '')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </section>
+          <div className="overflow-auto flex-1 -mx-6 px-6">
+            {noteLoading ? (
+              <div className="space-y-2 py-2">{[...Array(4)].map((_, i) => <Skeleton key={i} className="h-4 w-full" />)}</div>
+            ) : activeNote?.error ? (
+              <FhirErrorBanner title="Could not load note content" error={activeNote.error} testid="note-error-banner" />
+            ) : activeNote?.text ? (
+              <pre className="whitespace-pre-wrap break-words text-sm text-slate-800 font-sans" data-testid="note-content">
+                {activeNote.text}
+              </pre>
+            ) : activeNote?.url ? (
+              <p className="text-sm text-slate-500">
+                This note is hosted at an external URL. Use the button below to open it.
+              </p>
+            ) : (
+              <p className="text-sm text-slate-400">No content available.</p>
+            )}
+          </div>
+
+          <DialogFooter>
+            {activeNote?.url && !activeNote?.url.startsWith('Binary/') && (
+              <Button asChild variant="outline" className="gap-2" data-testid="note-open-external-btn">
+                <a href={activeNote.url} target="_blank" rel="noreferrer">
+                  <ExternalLink className="w-4 h-4" />
+                  Open source
+                </a>
+              </Button>
+            )}
+            <Button onClick={() => setActiveNote(null)} data-testid="note-dialog-close">Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete confirmation */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>

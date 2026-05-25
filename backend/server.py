@@ -1,8 +1,9 @@
-from fastapi import FastAPI, APIRouter, Request, Response
+from fastapi import FastAPI, APIRouter, Request, Response, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel
+from typing import Any, Optional
 import os
 import logging
 import httpx
@@ -19,6 +20,7 @@ db = client[os.environ['DB_NAME']]
 
 FHIR_BASE_URL = os.environ['FHIR_BASE_URL'].rstrip('/')
 FHIR_TOKEN = os.environ['FHIR_TOKEN']
+EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -137,6 +139,75 @@ async def get_activity():
         {}, {"_id": 0}
     ).sort("timestamp", -1).to_list(200)
     return logs
+
+
+# ── AI Clinical Summary ───────────────────────────────────────────────────────
+
+class AiSummaryRequest(BaseModel):
+    patientId: str
+    context: dict[str, Any]
+    forceRefresh: Optional[bool] = False
+
+
+SUMMARY_SYSTEM_PROMPT = (
+    "You are an experienced clinician writing a concise one-paragraph clinical handoff summary. "
+    "Given the patient's active conditions, current medications, latest vital signs, recent vital trends, "
+    "and excerpts from recent clinical notes, produce a single paragraph of 4-6 sentences. "
+    "Cover: (1) patient's salient demographics and active problems, (2) current medications relevant to those problems, "
+    "(3) most recent vitals snapshot, (4) any notable vital trend (improving/worsening/stable), "
+    "(5) one short clinical impression. "
+    "Be precise, use plain clinical English, avoid hedging, and do NOT add headings, bullet points, "
+    "disclaimers, or recommendations to consult a doctor. Output the paragraph only."
+)
+
+
+def _build_summary_user_message(ctx: dict[str, Any]) -> str:
+    # Compact JSON-ish payload — the model parses fine and tokens stay low
+    import json
+    return (
+        "Patient clinical context (JSON):\n\n"
+        + json.dumps(ctx, indent=2, default=str)
+        + "\n\nWrite the one-paragraph summary now."
+    )
+
+
+@api_router.post("/ai/patient-summary")
+async def ai_patient_summary(body: AiSummaryRequest):
+    cache_key = body.patientId
+
+    if not body.forceRefresh:
+        cached = await db.ai_summary_cache.find_one({"patientId": cache_key}, {"_id": 0})
+        if cached:
+            return {"summary": cached["summary"], "cached": True, "generatedAt": cached["generatedAt"]}
+
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+        chat = (
+            LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=f"patient-summary-{cache_key}",
+                system_message=SUMMARY_SYSTEM_PROMPT,
+            )
+            .with_model("gemini", "gemini-3.1-pro-preview")
+        )
+        msg = UserMessage(text=_build_summary_user_message(body.context))
+        summary_text = await chat.send_message(msg)
+        summary_text = (summary_text or "").strip()
+        if not summary_text:
+            raise HTTPException(status_code=502, detail="Empty response from LLM")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("AI summary generation failed")
+        raise HTTPException(status_code=502, detail=f"AI summary generation failed: {e}")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.ai_summary_cache.update_one(
+        {"patientId": cache_key},
+        {"$set": {"patientId": cache_key, "summary": summary_text, "generatedAt": now}},
+        upsert=True,
+    )
+    return {"summary": summary_text, "cached": False, "generatedAt": now}
 
 
 # ── App setup ─────────────────────────────────────────────────────────────────

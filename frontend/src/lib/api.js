@@ -22,7 +22,10 @@ const request = async (method, path, body, params) => {
 
   if (!res.ok) {
     const msg = data?.issue?.[0]?.diagnostics || data?.issue?.[0]?.details?.text || `HTTP ${res.status}`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    err.outcome = data?.resourceType === 'OperationOutcome' ? data : null;
+    throw err;
   }
   return data;
 };
@@ -47,6 +50,10 @@ export const fhirApi = {
     request('GET', 'Condition', null, { patient: patientId, _count: 100 }),
   getMedications: (patientId) =>
     request('GET', 'MedicationRequest', null, { patient: patientId, _count: 100 }),
+  getDocuments: (patientId) =>
+    request('GET', 'DocumentReference', null, { patient: patientId, _count: 100 }),
+  getBinary: (id) =>
+    request('GET', `Binary/${id}`),
 };
 
 export const activityApi = {
@@ -61,4 +68,21 @@ export const activityApi = {
     fetch(`${ACTIVITY_BASE}/activity`)
       .then(r => r.json())
       .catch(() => []),
+};
+
+export const aiApi = {
+  patientSummary: async (patientId, context, forceRefresh = false) => {
+    const res = await fetch(`${ACTIVITY_BASE}/ai/patient-summary`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patientId, context, forceRefresh }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data?.detail || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  },
 };

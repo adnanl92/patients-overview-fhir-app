@@ -167,3 +167,44 @@ export const getMedicationName = (med) =>
   'Unknown medication';
 
 export const getMedicationStatus = (med) => med?.status || 'unknown';
+
+// ── DocumentReference (clinical notes) ───────────────────────────────────────
+export const getDocumentTitle = (doc) =>
+  doc?.description ||
+  doc?.type?.text ||
+  doc?.type?.coding?.[0]?.display ||
+  doc?.category?.[0]?.text ||
+  doc?.category?.[0]?.coding?.[0]?.display ||
+  'Clinical note';
+
+export const getDocumentDate = (doc) =>
+  doc?.date || doc?.context?.period?.start || doc?.meta?.lastUpdated || '';
+
+export const getDocumentStatus = (doc) => doc?.status || 'unknown';
+
+// Returns array of { contentType, data, url, title } from DocumentReference.content
+export const getDocumentAttachments = (doc) => {
+  const items = doc?.content || [];
+  return items
+    .map(c => c?.attachment)
+    .filter(Boolean)
+    .map(a => ({
+      contentType: a.contentType || 'application/octet-stream',
+      data: a.data || null,            // base64
+      url: a.url || null,              // may be a Binary/{id} reference or absolute URL
+      title: a.title || '',
+      size: a.size,
+      creation: a.creation,
+    }));
+};
+
+// Decode base64 (browser-safe, handles UTF-8)
+export const decodeBase64Utf8 = (b64) => {
+  try {
+    const bin = atob(b64);
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return '';
+  }
+};

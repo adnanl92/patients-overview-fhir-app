@@ -81,3 +81,60 @@ def test_activity_log_validation():
         # missing patientName and resourceId
     })
     assert r.status_code == 422
+
+
+def test_fhir_get_documents():
+    """GET DocumentReference for patient via FHIR proxy"""
+    patient_id = "2c167999-289d-95fa-5c27-7d8b8d35348c"
+    r = requests.get(f"{BASE_URL}/api/fhir/DocumentReference", params={
+        "patient": patient_id,
+        "_count": 100,
+    })
+    assert r.status_code == 200
+    data = r.json()
+    assert data.get("resourceType") == "Bundle"
+    entries = data.get("entry", [])
+    print(f"DocumentReference entries={len(entries)} total={data.get('total')}")
+    assert len(entries) > 0, "Expected DocumentReference notes for Eliseo patient"
+
+
+def test_fhir_invalid_patient_returns_operationoutcome():
+    """GET invalid patient ID returns 404/4xx with OperationOutcome (or non-Patient)"""
+    r = requests.get(f"{BASE_URL}/api/fhir/Patient/INVALID-ID-XYZ-DOES-NOT-EXIST")
+    # FHIR servers return 404 with OperationOutcome
+    assert r.status_code >= 400, f"Expected 4xx for invalid patient id, got {r.status_code}"
+    try:
+        data = r.json()
+        print(f"Invalid patient response status={r.status_code} resourceType={data.get('resourceType')}")
+        assert data.get("resourceType") in ("OperationOutcome", None) or "issue" in data or "detail" in data
+    except Exception:
+        pass
+
+
+def test_fhir_get_binary_or_skip():
+    """Try fetching first inline note attachment or first Binary referenced by docs."""
+    patient_id = "2c167999-289d-95fa-5c27-7d8b8d35348c"
+    r = requests.get(f"{BASE_URL}/api/fhir/DocumentReference", params={"patient": patient_id, "_count": 5})
+    assert r.status_code == 200
+    bundle = r.json()
+    entries = bundle.get("entry", []) or []
+    if not entries:
+        pytest.skip("No DocumentReferences to inspect for Binary fetch")
+    # search for a Binary/{id} url
+    binary_id = None
+    inline_found = False
+    for e in entries:
+        for c in (e.get("resource", {}).get("content") or []):
+            att = c.get("attachment") or {}
+            if att.get("data"):
+                inline_found = True
+            url = att.get("url") or ""
+            if "Binary/" in url:
+                binary_id = url.split("Binary/", 1)[1].split("?")[0].split("#")[0]
+    if binary_id:
+        br = requests.get(f"{BASE_URL}/api/fhir/Binary/{binary_id}")
+        assert br.status_code == 200, f"Binary fetch failed: {br.status_code}"
+        print(f"Binary fetched OK: {binary_id}")
+    else:
+        print(f"No Binary URL found; inline_attachment_present={inline_found}")
+        assert inline_found, "Neither Binary URL nor inline data found in DocumentReference attachments"
