@@ -39,14 +39,27 @@ Build a Patient Management App that connects to a FHIR R4 server.
 - E2E testing agent verified all Session 3 features: backend 7/7 + frontend 11/11 PASS
 - Pytest suite added: `/app/backend/tests/test_new_features.py`
 
+### Session 5 — P1 Features (Feb 2026)
+- **FhirErrorBanner** component — parses FHIR OperationOutcome (severity / code / diagnostics / location) with severity-styled chips
+- **Medications filter by status** — mirrors Conditions filter
+- **Clinical Notes** via DocumentReference — per-note "View note" button opens Dialog with decoded base64 text content (also fetches `Binary/{id}` if URL ref)
+- **Tabbed clinical layout** — single tab bar under Vital signs with Conditions / Current Medications / Clinical Notes (with count badges)
+
+### Session 6 — AI Clinical Summary (Feb 2026)
+- New endpoint `POST /api/ai/patient-summary` using **Gemini 3 Pro** (`gemini-3.1-pro-preview`) via Emergent Universal LLM key
+- Caches per-patient summaries in `db.ai_summary_cache`; `forceRefresh: true` regenerates
+- Frontend `AISummaryCard` at top of patient detail page — on-demand "Generate summary" / "Regenerate" buttons
+- Context includes: demographics, active + other conditions, medications, latest vitals + computed trends (increasing/decreasing/stable), and first 1-2 clinical note excerpts (1200 char each)
+- Backend tests: `/app/backend/tests/test_ai_summary.py` (4/4 PASS)
+
 ## Prioritized Backlog
 ### P1 (Next)
 - [ ] Export PDF with richer formatting (jsPDF / html2canvas)
-- [ ] Better FHIR OperationOutcome error messages UI
-- [ ] Medications filter by status
+- [ ] Vitals out-of-range alerts (BP/HR/O2/Temp thresholds)
 
 ### P2 (Future)
+- [ ] Refactor PatientDetailPage.js (now ~830 lines)
 - [ ] Advanced patient filtering (gender, DOB range)
-- [ ] Vitals trend alerts (out-of-range flags)
-- [ ] AI patient summary (Claude/GPT summarize conditions + medications)
 - [ ] Bulk patient export
+- [ ] Auto-load cached AI summary on patient page mount
+- [ ] AbortController for in-flight AI requests on unmount

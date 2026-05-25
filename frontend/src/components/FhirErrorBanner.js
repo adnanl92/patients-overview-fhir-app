@@ -20,6 +20,7 @@ export default function FhirErrorBanner({ title, error, outcome, className = '',
   // No OperationOutcome — render a simple banner using the error message
   if (!issues) {
     const sev = SEVERITY_STYLES.error;
+    const showMsg = fallbackMsg && fallbackMsg !== `HTTP ${status}`;
     return (
       <div
         className={`rounded-xl border px-4 py-3 flex items-start gap-3 ${sev.wrap} ${className}`}
@@ -31,7 +32,7 @@ export default function FhirErrorBanner({ title, error, outcome, className = '',
             {title || 'Request failed'}
             {status ? <span className="ml-2 text-xs font-mono opacity-75">HTTP {status}</span> : null}
           </p>
-          <p className="text-sm mt-0.5 break-words">{fallbackMsg}</p>
+          {showMsg && <p className="text-sm mt-0.5 break-words">{fallbackMsg}</p>}
         </div>
       </div>
     );
