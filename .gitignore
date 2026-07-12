@@ -42,6 +42,10 @@ dist
 # Emergent platform metadata
 .emergent/
 
+# Local dev artifacts — do not publish
+memory/
+test_reports/
+
 *token.json*
 *credentials.json*
 
