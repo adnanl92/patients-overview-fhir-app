@@ -20,7 +20,7 @@ db = client[os.environ['DB_NAME']]
 
 FHIR_BASE_URL = os.environ['FHIR_BASE_URL'].rstrip('/')
 FHIR_TOKEN = os.environ['FHIR_TOKEN']
-EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -181,18 +181,16 @@ async def ai_patient_summary(body: AiSummaryRequest):
             return {"summary": cached["summary"], "cached": True, "generatedAt": cached["generatedAt"]}
 
     try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-        chat = (
-            LlmChat(
-                api_key=EMERGENT_LLM_KEY,
-                session_id=f"patient-summary-{cache_key}",
-                system_message=SUMMARY_SYSTEM_PROMPT,
-            )
-            .with_model("gemini", "gemini-3.1-pro-preview")
+        if not GEMINI_API_KEY:
+            raise HTTPException(status_code=503, detail="GEMINI_API_KEY not configured on the server")
+        import google.generativeai as genai
+        genai.configure(api_key=GEMINI_API_KEY)
+        model = genai.GenerativeModel(
+            model_name="gemini-2.5-pro",
+            system_instruction=SUMMARY_SYSTEM_PROMPT,
         )
-        msg = UserMessage(text=_build_summary_user_message(body.context))
-        summary_text = await chat.send_message(msg)
-        summary_text = (summary_text or "").strip()
+        resp = await model.generate_content_async(_build_summary_user_message(body.context))
+        summary_text = (getattr(resp, "text", "") or "").strip()
         if not summary_text:
             raise HTTPException(status_code=502, detail="Empty response from LLM")
     except HTTPException:
